@@ -17,6 +17,16 @@
 
 # Submit from ONE animal's data directory, e.g.:
 # sbatch /home/hsw967/Programming/Hannahs-CEBRAs/SLURM/pos_consistencyAB_SLURM.sh set0222
+# Override hours BEFORE the script path (SLURM handles this directly):
+# sbatch --time=48:00:00 /home/hsw967/Programming/Hannahs-CEBRAs/SLURM/pos_consistencyAB_SLURM.sh set0816
+# Resume ONLY group 1, using its exact timestamped result folder (not the job parent):
+# sbatch --array=1 --time=12:00:00 /home/hsw967/Programming/Hannahs-CEBRAs/SLURM/pos_consistencyAB_SLURM.sh set0816 --resume-from /path/to/set0816_group1_dim3_TIMESTAMP --only-models B1_shuffled
+# Or automatically find that animal/group/dimension under ./position_consistency_results:
+# sbatch --array=1 --time=24:00:00 /home/hsw967/Programming/Hannahs-CEBRAs/SLURM/pos_consistencyAB_SLURM.sh set0816 --resume-from auto --only-models B1_shuffled
+# Multiple matching result folders require an explicit path; no newest-folder guessing.
+# Resume only after the previous job has stopped. Completed runs are reused;
+# interrupted fits restart from their seed (no within-fit optimizer checkpoints).
+# Reuse original input files, preprocessing flags, dimension, seed and iterations.
 # Valid animals: set0222, set0307, set0313, set0314, set0816.
 # Array task 1 runs parameter group 1; task 2 runs group 2 (no duplicate runs).
 # Each task: 20 fits each for An, B1, An_shuffled, B1_shuffled; default dimension 3.

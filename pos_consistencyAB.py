@@ -1,6 +1,8 @@
 """Within-animal An/B1 position consistency with independently fitted controls."""
 import csv
 import gc
+import os
+import hashlib
 import json
 import random
 from pathlib import Path
@@ -66,17 +68,81 @@ def match_positions(a, b, max_distance, min_pairs):
     return ia, b_index[ia], distance[ia]
 
 
-def fit_best(x, y, config, repeats, seed, path, name, shuffled):
+def array_digest(array):
+    array = np.ascontiguousarray(array)
+    return hashlib.sha256(str((array.shape, array.dtype)).encode() + array.tobytes()).hexdigest()
+
+
+def atomic_archive(path, **arrays):
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('wb') as stream:
+        np.savez_compressed(stream, **arrays)
+    os.replace(str(temporary), str(path))
+
+
+def saved_runs(path, name, y, dimension, repeats, seed, shuffled):
+    records, best_embedding, best_loss = {}, None, np.inf
+    for run in range(repeats):
+        file = path / 'all_runs' / name / ('run_%03d.npz' % run)
+        if not file.exists():
+            continue
+        try:
+            with np.load(file, allow_pickle=False) as saved:
+                embedding = saved['embedding']
+                loss = float(saved['final_loss'])
+                valid = (int(saved['run']) == run and int(saved['seed']) == seed + run
+                         and str(saved['model']) == name and bool(saved['shuffled']) == shuffled
+                         and np.array_equal(saved['position'], y)
+                         and embedding.shape == (len(y), dimension)
+                         and np.isfinite(embedding).all() and np.isfinite(loss))
+                if not valid:
+                    raise ValueError('Saved run metadata, positions, or dimensions do not match: %s' % file)
+                records[run] = dict(model=name, run=run, seed=seed + run, final_loss=loss)
+                if loss < best_loss:
+                    best_embedding, best_loss = embedding.copy(), loss
+        except (OSError, EOFError, KeyError) as error:
+            raise ValueError('Unreadable run archive %s; inspect it before resuming.' % file) from error
+    return records, best_embedding
+
+
+def fit_best(x, y, config, repeats, seed, path, name, shuffled, resume=False):
     import torch
     from cebra import CEBRA
     best_loss, best_embedding, records = np.inf, None, []
     # One fixed permutation per session/control, matching the conditioning procedure.
     permutation = np.random.default_rng(seed).permutation(len(x)) if shuffled else np.arange(len(x))
     training_x = x[permutation]
-    np.save(path / (name + '_training_permutation.npy'), permutation)
+    permutation_path = path / (name + '_training_permutation.npy')
+    if resume and permutation_path.exists():
+        if not np.array_equal(np.load(permutation_path), permutation):
+            raise ValueError('Saved training permutation differs for ' + name)
+    else:
+        np.save(permutation_path, permutation)
     runs_path = path / 'all_runs' / name
-    runs_path.mkdir(parents=True, exist_ok=False)
+    runs_path.mkdir(parents=True, exist_ok=resume)
+    cached = {}
+    if resume:
+        cached, best_embedding = saved_runs(path, name, y, config['output_dimension'], repeats, seed, shuffled)
+        if cached:
+            winner = min(cached, key=lambda run: cached[run]['final_loss'])
+            selected_path = path / (name + '_selected.json')
+            try:
+                selected = json.loads(selected_path.read_text())
+            except (OSError, ValueError):
+                selected = None
+            if selected == cached[winner] and (path / (name + '.pt')).exists():
+                best_loss = cached[winner]['final_loss']
+            else:
+                # An older job may have died between saving the run archive and
+                # saving selected weights. Refit only that winner to repair it.
+                print('Repairing selected model checkpoint for ' + name, flush=True)
+                del cached[winner]
+                best_embedding = None
+        print('%s: reusing %d/%d completed fits' % (name, len(cached), repeats), flush=True)
     for run in range(repeats):
+        if run in cached:
+            records.append(cached[run])
+            continue
         run_seed = seed + run
         random.seed(run_seed)
         np.random.seed(run_seed)
@@ -92,19 +158,32 @@ def fit_best(x, y, config, repeats, seed, path, name, shuffled):
         # Save every fit before selection; rows correspond to original neural data
         # and positions, including for models trained on shuffled neural rows.
         embedding = model.transform(x)
-        np.savez_compressed(runs_path / ('run_%03d.npz' % run),
+        atomic_archive(runs_path / ('run_%03d.npz' % run),
                             embedding=embedding, position=y, run=run,
                             seed=run_seed, final_loss=loss, model=name,
                             shuffled=shuffled)
         if loss < best_loss:
             best_loss = loss
-            model.save(str(path / (name + '.pt')))
+            weight_path = path / (name + '.pt')
+            temporary_weight = path / (name + '.tmp.pt')
+            model.save(str(temporary_weight))
+            os.replace(str(temporary_weight), str(weight_path))
             # Transform original neural rows, as in the conditioning shuffled-model control.
             best_embedding = embedding
-            (path / (name + '_selected.json')).write_text(json.dumps(records[-1], indent=2))
+            selected_path = path / (name + '_selected.json')
+            temporary_selected = selected_path.with_name(selected_path.name + '.tmp')
+            temporary_selected.write_text(json.dumps(records[-1], indent=2))
+            os.replace(str(temporary_selected), str(selected_path))
         print('%s run %d/%d: loss %.6g; best %.6g' % (name, run + 1, repeats, loss, best_loss), flush=True)
         del model
         gc.collect()
+    if resume and records:
+        winner_record = min(records, key=lambda row: row['final_loss'])
+        selected = json.loads((path / (name + '_selected.json')).read_text())
+        if selected != winner_record:
+            # GPU nondeterminism during repair can change which run wins.
+            # Fail rather than label mismatched selected weights as the winner.
+            raise ValueError('Checkpoint repair changed the winner for %s; resume again to repair the new winner.' % name)
     return best_embedding, records
 
 
@@ -116,13 +195,42 @@ def write_csv(path, rows, fields):
 
 
 def run_analysis(sessions, config, output, repeats=20, seed=42, max_distance=2., min_pairs=100,
-                 metadata=None):
+                 metadata=None, resume=False, only_models=None):
     from cebra.integrations.sklearn.metrics import consistency_score
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     output = Path(output)
-    output.mkdir(parents=True, exist_ok=False)
+    names = ['An', 'B1', 'An_shuffled', 'B1_shuffled']
+    if only_models and not resume:
+        raise ValueError('--only-models requires --resume-from.')
+    if resume:
+        previous = json.loads((output / 'manifest.json').read_text())
+        for key, value in [('config', config), ('repeats', repeats), ('seed', seed),
+                           ('max_match_distance', max_distance)]:
+            if previous.get(key) != value:
+                raise ValueError('Resume configuration mismatch: ' + key)
+        old_metadata = previous.get('metadata') or {}
+        for key in ['parameter_set_name', 'prepared', 'min_speed']:
+            if key in old_metadata and old_metadata[key] != (metadata or {}).get(key):
+                raise ValueError('Resume metadata mismatch: ' + key)
+        fingerprints = [[array_digest(a) for a in session] for session in sessions]
+        if 'input_fingerprints' in previous and previous['input_fingerprints'] != fingerprints:
+            raise ValueError('Resume inputs differ from original inputs.')
+        # Validate every archive before modifying the existing output directory.
+        for k, name in enumerate(names):
+            cached, _ = saved_runs(output, name, sessions[k % 2][1],
+                                   config['output_dimension'], repeats, seed + k * repeats, k >= 2)
+            if only_models and name not in only_models:
+                selected_file = output / (name + '_selected.json')
+                expected = min(cached.values(), key=lambda row: row['final_loss']) if cached else None
+                if (len(cached) != repeats or not selected_file.exists()
+                        or json.loads(selected_file.read_text()) != expected
+                        or not (output / (name + '.pt')).exists()):
+                    raise ValueError('%s is incomplete; include it in --only-models or omit that option.' % name)
+        if 'input_fingerprints' not in previous:
+            print('Legacy output: neural inputs have no saved hashes; use the original input files.', flush=True)
+    output.mkdir(parents=True, exist_ok=resume)
     ia, ib, distance = match_positions(sessions[0][1], sessions[1][1], max_distance,
                                       max(min_pairs, config['output_dimension'] + 2))
     manifest = dict(config=config, repeats=repeats, seed=seed, max_match_distance=max_distance,
@@ -131,8 +239,10 @@ def run_analysis(sessions, config, output, repeats=20, seed=42, max_distance=2.,
                     control='fixed neural-row permutation for training; transform original neural rows',
                     all_run_embeddings='all_runs/{model}/run_{run:03d}.npz; zero-based run indices',
                     geometry_pairing='Pair An and B1 by run index, likewise shuffled controls; independent seeds',
+                    input_fingerprints=[[array_digest(a) for a in session] for session in sessions],
                     metadata=metadata)
-    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2))
+    if not resume:
+        (output / 'manifest.json').write_text(json.dumps(manifest, indent=2))
     np.savez_compressed(output / 'position_matches.npz', index_An=ia, index_B1=ib,
                         distance=distance, position_An=sessions[0][1][ia], position_B1=sessions[1][1][ib])
     names = ['An', 'B1', 'An_shuffled', 'B1_shuffled']
@@ -141,7 +251,7 @@ def run_analysis(sessions, config, output, repeats=20, seed=42, max_distance=2.,
         session = k % 2
         x, y = sessions[session]
         embedding, records = fit_best(x, y, config, repeats, seed + k * repeats,
-                                       output, name, k >= 2)
+                                       output, name, k >= 2, resume=resume)
         np.savez_compressed(output / (name + '_embedding.npz'), embedding=embedding, position=y)
         aligned.append(embedding[ia if session == 0 else ib])
         losses.extend(records)
