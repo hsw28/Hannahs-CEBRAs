@@ -1,6 +1,6 @@
 #!/bin/bash
-#SBATCH --account=p32072
-#SBATCH --partition=gengpu
+#SBATCH --account=b1227
+#SBATCH --partition=b1227
 #SBATCH --gres=gpu:a100:1
 #SBATCH --cpus-per-task=2
 #SBATCH --nodes=1

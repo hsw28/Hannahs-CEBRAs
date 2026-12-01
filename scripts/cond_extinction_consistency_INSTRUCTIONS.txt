@@ -1,0 +1,91 @@
+A(n)–extinction consistency, five divisions
+==========================================
+
+Upload scripts/cond_extinction_consistency.py and SLURM/cond_extinction_consistency.sh
+into the matching directories in /home/hsw967/Programming/Hannahs-CEBRAs on Quest.
+
+Required input files per rat: traceAn.mat, eyeblinkAn.mat, traceExt.mat, eyeblinkExt.mat.
+Each MAT file must contain one array. Neural arrays are neurons x time. Labels use
+row 1 in MATLAB (row 0 in Python); the timestamp row is not treated as labels.
+Quest data directories: /projects/p32072/data_eyeblink/rat0222/cebra_variables,
+rat0313/cebra_variables, and rat314/cebra_variables.
+The SLURM script maps folder rat314 to Python parameter key 0314.
+
+Selected dates, from tebc_paper_data1.mat An and explicitly named exinction fields:
+0222: An 2023-05-09; extinction 2023-06-05 (last of 10 named recordings)
+0313: An 2023-05-31; extinction 2023-06-13 (last of 4 named recordings)
+0314: An 2023-05-22; extinction 2023-06-01 (last of 3 named recordings)
+These dates assume the uploaded arrays are the specified exports. Dates cannot
+be recovered from array-only files. All six local exports have 50 complete trials.
+
+Submit on Quest:
+  sbatch ~/Programming/Hannahs-CEBRAs/SLURM/cond_extinction_consistency.sh
+
+Default: 20 independent fits per session per rat. Select the single lowest-final-
+training-loss model independently for each session (the best 5% of 20 fits),
+then score that pair. No selection uses held-out performance or consistency.
+One GPU job per rat, at most two concurrently. candidate_losses.csv and
+selection.json record all candidate losses and the selected seeds.
+
+After all jobs finish, in the ratinabox environment:
+  python ~/Programming/Hannahs-CEBRAs/scripts/cond_extinction_consistency.py --summarize --output /projects/p32072/data_eyeblink/extinction_consistency_5div
+
+Outputs: per_rat_results.csv, An_extinction_consistency.png/.svg, and per-rat
+metadata.json, run_scores.csv, summary.csv, cached models and embeddings.
+Rerunning resumes compatible cached fits. Do not run two jobs for the same rat
+and output directory simultaneously. Smoke tests should use a separate output.
+
+Method and departures from source
+---------------------------------
+Source: cond_compare_iterations_SLURM_{0222,0313,0314}_5.sh ->
+cond_compare_iterations_script.py -> cond_compare_iterations5.py.
+Reuse: offset10-model, batch 512, hidden units 32, time offset 1, conditional
+time_delta, 3D output, positive task labels only, no neural standardization,
+and the user's rat-specific learning rate, temperature, distance, iterations.
+Original labels 1..10 become five bins (1,2), (3,4), (5,6), (7,8), (9,10).
+All ten positive trial samples remain. Baseline/pretrial and intertrial samples
+are excluded as in the original 5 0 command. The final two bins are named
+expected-US and post–expected-US for extinction. No omitted-shock samples are
+removed, and no actual shock is assumed for extinction.
+
+The old auto branch does not explicitly pass temperature_mode='auto'. This
+script explicitly does so for 0313, honoring the user's specified configuration.
+The decoding script supplies training hyperparameters. The consistency script
+supplies model selection: retain the lowest-final-training-loss fit from 20
+independent candidates per session. Fresh model instances avoid the legacy
+helper's shared-model-reference issue.
+Old paired-neuron models are not automatically reused: the full-neuron inputs
+and trial split must match. New models are cached using a data/config/version hash.
+
+Split: first floor(0.75*n_trials) complete trials train CEBRA; remaining trials
+are held out. For 50 trials this is 37/13, whereas the old sample-index split
+would cut trial 38 in half. Each split is transformed separately. Trial order
+remains chronological; extinction progression may therefore affect the held-out
+score. The CEBRA encoder still sees concatenated task windows as in the old code.
+
+Scoring: each session independently contributes all its scored samples to five
+phase centroids. Normalize each centroid to unit length, then fit an affine
+linear regression An->Ext and Ext->An and average their R2 scores. This is the
+OLS fit-and-score operation used by CEBRA consistency. There is no truncation
+of longer sessions, no trial-index pairing, and no cell registration.
+
+This implementation explicitly aligns the five observed labels instead of
+passing them through the installed CEBRA continuous-label digitization helper.
+That helper's default 100 bins fails on these sparse labels; reducing its bin
+count can omit the highest label. Explicit centroids preserve all five phases.
+Thus this is a documented phase-aligned adaptation, NOT a claim of exact
+reproduction of the legacy consistency.py, which truncated samples and used
+between='runs' without label alignment. Nor is it verified as an exact paper
+reproduction without a specified paper implementation/version.
+
+Both training and held-out CEBRA embeddings are scored separately. The linear
+alignment regression itself is fit and evaluated on the SAME five centroids:
+'held out' refers to the CEBRA training split, not out-of-sample regression R2.
+With only five centroids in three dimensions, scores may be optimistic. They
+summarize phase-average geometry, not within-phase variation or individual-trial
+geometry. Repeated seeds measure fitting variability, not animal replication.
+Lower scores indicate different phase-average representations; omitted shock,
+learning, session changes, and neuron sampling can all contribute.
+
+No A(n)-A(n-1) reference is included: A1 is not verified as A(n-1), and the
+identified conditioning output is decoding accuracy, not comparable consistency.
