@@ -32,7 +32,7 @@ animal="$1"
 shift
 reference_an="${REFERENCE_AN_DIR:-position_consistency_results}"
 trace_previous="${TRACE_ANMINUS1:-traceA1An_A1.mat}"
-pos_previous="${POS_ANMINUS1:-PosA1.mat}"
+pos_previous="${POS_ANMINUS1:-}"
 if [[ $# -gt 0 && "$1" != --* ]]; then
     if [[ $# -lt 3 ]]; then
         echo "Legacy overrides require REFERENCE_DIR TRACE.mat POS.mat together." >&2
@@ -50,6 +50,11 @@ esac
 REPO_DIR="${REPO_DIR:-/home/hsw967/Programming/Hannahs-CEBRAs}"
 DATA_DIR="${DATA_DIR:-${SLURM_SUBMIT_DIR:-$PWD}}"
 cd "$DATA_DIR"
+# Match the AB runner: accept either capitalization unless explicitly overridden.
+if [[ -z "$pos_previous" ]]; then
+    pos_previous=posA1.mat
+    [[ -f "$pos_previous" ]] || pos_previous=PosA1.mat
+fi
 for input in "$trace_previous" "$pos_previous"; do
     [[ -f "$input" ]] || { echo "Missing An-1 input: $input (relative to $DATA_DIR)" >&2; exit 2; }
 done
