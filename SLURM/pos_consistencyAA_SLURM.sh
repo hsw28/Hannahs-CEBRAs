@@ -12,9 +12,10 @@
 #SBATCH --mail-type=BEGIN,END,FAIL
 #SBATCH --mail-user=hsw@northwestern.edu
 
-# Submit from ONE animal's cebra_variables directory. Group 2 only, no array:
+# Submit from ONE animal's cebra_variables directory. Group 2 by default, no array:
 # sbatch /home/hsw967/Programming/Hannahs-CEBRAs/SLURM/pos_consistencyAA_SLURM.sh set0222
-# Defaults: traceA1An_A1.mat, PosA1.mat, and recursively find group2 results
+# For group 1: append --parameter-group 1 to the sbatch command.
+# Defaults: traceA1An_A1.mat, posA1.mat/PosA1.mat, and find matching-group results
 # under position_consistency_results. Job IDs and timestamps are not required.
 # Multiple matching results trigger a clear error instead of choosing silently.
 # Optional environment overrides: REPO_DIR, DATA_DIR, OUTPUT_DIR,
@@ -70,7 +71,7 @@ export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-2}"
 export MKL_NUM_THREADS="$OMP_NUM_THREADS"
 export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
 export PYTHONUNBUFFERED=1
-echo "Animal: $animal; group 2 only; existing An: $reference_an"
+echo "Animal: $animal; parameter group selected by Python options (default 2); existing An: $reference_an"
 echo "An-1 trace: $trace_previous; position: $pos_previous; output: $OUTPUT_DIR"
 python "$REPO_DIR/scripts/pos_consistencyAA_script.py" \
     "$trace_previous" "$pos_previous" \

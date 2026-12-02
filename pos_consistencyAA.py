@@ -1,4 +1,4 @@
-"""Train An-1 only and compare with existing group-2 An position embeddings.
+"""Train An-1 only and compare with existing An position embeddings.
 
 Uses the preprocessing, fit/selection procedure, position matching and CEBRA
 linear R2 of pos_consistencyAB. No An model is trained or transformed again.
@@ -13,7 +13,7 @@ import numpy as np
 from pos_consistencyAB import fit_best, match_positions, parameter_sets, write_csv
 
 
-def resolve_reference(path, animal, dimension):
+def resolve_reference(path, animal, dimension, parameter_group='2'):
     """Find one animal/group/dimension result anywhere under the supplied root.
 
     Accept position_consistency_results, a job directory, or an exact result
@@ -24,20 +24,20 @@ def resolve_reference(path, animal, dimension):
         raise ValueError('An reference search directory does not exist: %s' % path)
     if (path / 'manifest.json').is_file():
         return path
-    matches = sorted(p for p in path.rglob('%s_group2_dim%d_*' % (animal, dimension))
+    matches = sorted(p for p in path.rglob('%s_group%s_dim%d_*' % (animal, parameter_group, dimension))
                      if p.is_dir() and (p / 'manifest.json').is_file())
     if len(matches) != 1:
         candidates = '\n'.join('  '+str(p) for p in matches) or '  (none)'
-        raise ValueError('Expected exactly one %s group-2 dim-%d result under %s; found %d.\n%s\n'
+        raise ValueError('Expected exactly one %s group-%s dim-%d result under %s; found %d.\n%s\n'
                          'Use --reference-an with the exact desired directory if necessary.' %
-                         (animal, dimension, path, len(matches), candidates))
+                         (animal, parameter_group, dimension, path, len(matches), candidates))
     return matches[0]
 
 
-def load_reference(path, animal, dimension, repeats, prepared, min_speed):
+def load_reference(path, animal, dimension, repeats, prepared, min_speed, parameter_group='2'):
     manifest = json.loads((path / 'manifest.json').read_text())
     config = manifest['config']
-    expected = dict(parameter_sets()['2'][animal], model_architecture='offset10-model',
+    expected = dict(parameter_sets()[parameter_group][animal], model_architecture='offset10-model',
                     batch_size=512, output_dimension=dimension, conditional='time_delta',
                     num_hidden_units=32, time_offsets=1)
     for key, value in expected.items():
@@ -48,8 +48,8 @@ def load_reference(path, animal, dimension, repeats, prepared, min_speed):
         raise ValueError('Saved An used %d fits, but An-1 requested %d. Use the same number.' %
                          (manifest['repeats'], repeats))
     metadata = manifest.get('metadata') or {}
-    if metadata.get('parameter_set_name') != animal or metadata.get('parameter_group') not in ('2', 'both'):
-        raise ValueError('Reference metadata does not identify the requested animal/group 2.')
+    if metadata.get('parameter_set_name') != animal or metadata.get('parameter_group') not in (parameter_group, 'both'):
+        raise ValueError('Reference metadata does not identify the requested animal/group %s.' % parameter_group)
     if metadata.get('prepared') != prepared or metadata.get('min_speed') != min_speed:
         raise ValueError('Prepared/min-speed settings must match the saved An preprocessing.')
     selected = {}
@@ -74,7 +74,7 @@ def load_reference(path, animal, dimension, repeats, prepared, min_speed):
 
 
 def run_analysis(reference, reference_manifest, saved, session, output, animal,
-                 repeats=20, device='cuda', max_distance=2., min_pairs=100, metadata=None):
+                 repeats=20, device='cuda', max_distance=2., min_pairs=100, metadata=None, parameter_group='2'):
     from cebra.integrations.sklearn.metrics import consistency_score
     import matplotlib
     matplotlib.use('Agg')
@@ -86,7 +86,7 @@ def run_analysis(reference, reference_manifest, saved, session, output, animal,
                                         max(min_pairs, config['output_dimension'] + 2))
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
-    manifest = dict(config=config, parameter_group='2', animal=animal, repeats=repeats,
+    manifest = dict(config=config, parameter_group=parameter_group, animal=animal, repeats=repeats,
                     seed=reference_manifest['seed'], reference_An_directory=str(reference),
                     reference_manifest=reference_manifest, reused=['An', 'An_shuffled'],
                     trained=['Anminus1', 'Anminus1_shuffled'], max_match_distance=max_distance,
