@@ -1,0 +1,107 @@
+Five-division task/non-task CEBRA control
+=======================================
+Submit after pushing/pulling the repository on Quest:
+  sbatch ~/Programming/Hannahs-CEBRAs/SLURM/cond_nontask_consistency.sh
+
+One array task per rat: 0222,0307,0313,0314,0816; folder rat314 maps to key 0314.
+Default allocation b1227. Email settings and Conda activation fix are included.
+Default output: /projects/p32072/data_eyeblink/cond_nontask_consistency
+Output hierarchy: ratXXXX/configuration_hash/draw_000/. Input/configuration
+changes create a new hash directory. Compatible completed fits are cached.
+Do not run two jobs writing to the same output/config/draw concurrently.
+
+Required files in each rat's cebra_variables directory:
+  traceAn.mat, eyeblinkAn.mat, posAn.mat
+  traceB1.mat, eyeblinkB1.mat, posB1.mat
+Capitalized PosAn/PosB1 are accepted. Neural arrays must be cells x time;
+original eyeblink arrays must have rows [phase label; timestamp]; position
+arrays must have columns [time,x,y]. Full continuous recordings are required,
+not traces already filtered to task samples. No new calcium-timestamp exports.
+
+Models and metric
+-----------------
+Reuses read_array, embedding_for, model_kwargs, score_pair from
+scripts/cond_extinction_consistency.py. For 0307 and 0816, conditioning parameters
+come from scripts/cond_compare_iterations_script.py, not the position pipeline.
+Five divisions and 3D offset10-model; 20 independent fits per condition.
+Train and transform all eligible samples; choose lowest final training loss.
+Each condition's seeds differ; each fit is a fresh model. Caches retain all
+models and embeddings. Old task fits are NOT automatically reused if population,
+window selection or training configuration differs.
+
+Four conditions: task_An, nontask_An, task_B1, nontask_B1.
+All 12 directional off-diagonal entries in the 4x4 matrix use CEBRA
+consistency_score(between='runs') via the existing helper. No phase averaging.
+Rows are source; columns target; diagonal is blank. Sample pairs follow relative
+window position and the real trial ordinal to which each pseudo-window was
+matched. Unequal session counts are truncated only for pairwise scoring; each
+condition trains on all its selected windows. This is ordinal pairing, not
+biologically simultaneous trials. All scores are descriptive in-sample R2.
+
+Within-condition reproducibility is scored separately across all independent
+fit pairs on identical samples: 190 unordered pairs per condition at 20 fits,
+with both directional scores retained. These pairs share models and are not
+independent statistical replicates. No cross-animal significance inference.
+
+Window construction
+-------------------
+Use the exact positive task template 1..10, converted to five bins in pairs.
+This is ten sampled frames (~1.3 s in these files), NOT an assumed two-second
+window. Preserve the established training window and report actual duration.
+Discard incomplete/reordered trials and trials with timestamp jumps greater
+than 1.5 median frame intervals; record exclusions in manifest.json. Original
+nonzero labels, including excluded trials and pretrial (-1), remain excluded
+from non-task sampling with a default 5-second buffer on either side.
+Pseudo-windows must be contiguous, label zero, position-covered, gap-free, and
+match each real window's duration within half a median frame. No frames are
+reused within a pseudo-window draw. All four conditions retain the same label
+schedule. Pseudo phases are relative labels only, not actual CS/US events.
+
+Smooth position XY with sigma 2 (as in the existing position pipeline), then
+interpolate XY to neural timestamps. Compute speed with actual timestamp deltas.
+This replaces row-count downsampling for control-window matching only, because
+exports need timestamp alignment. Match mean speed and fraction of frames at
+speed >=4 coordinate units/s; threshold configurable. Randomized greedy matching
+chooses among the nearest ten available candidates after standardizing the two
+features. Randomized task order avoids always giving early trials first choice.
+This is approximate matching, NOT an exact locomotor-state guarantee, and does
+not match position, elapsed session time, or other unmeasured behavior.
+Inspect window_matches.csv and matching_balance.csv before interpreting results.
+A 5-second buffer is a configurable sampling choice, not a validated washout
+period for calcium, arousal, or learning effects.
+
+Concatenation of short windows for offset10-model follows the existing pipeline;
+its temporal context can span concatenation boundaries. Task and pseudo windows
+use the same construction. This analysis does not independently validate that
+architectural choice. High scores do not by themselves establish biological
+preservation or show that labels alone determine geometry.
+
+Sampling preflight (no training): append --preflight to the sbatch command,
+or run Python with --rat, --data-dir, --output and --preflight.
+Local preflight results: 0222 50/50, 0307 50/50, 0313 49/50,
+0314 50/48, 0816 49/49 usable task windows (An/B1).
+0313 An and 0314 B1 each exclude a timestamp-gap trial. 0816 excludes its
+incomplete initial trial from both sessions. Rat0314 B1 originally has 49 windows.
+Every retained real trial gets a non-task window. Locomotion matching is imperfect,
+particularly rat0816 B1 (task mean speed ~32 vs non-task ~25 in the default draw).
+
+Default is ONE pseudo-window draw, held fixed across all 20 training fits.
+For multiple independent window selections, e.g. three:
+  sbatch --export=ALL,DRAWS=3 ~/Programming/Hannahs-CEBRAs/SLURM/cond_nontask_consistency.sh
+Each draw has separate outputs. Task fits are reused across draws; non-task fits
+change with the selected data. Draw variability must not be pooled with seed
+variability as though these were independent animals.
+
+Outputs per draw
+----------------
+window_indices.npz: exact original frame indices for all four conditions.
+window_matches.csv: paired task/pseudo start times, durations, speed/state metrics.
+matching_balance.csv: means, differences, standardized locomotion differences.
+training_losses.csv / selection.json: all candidate losses and selected run IDs.
+consistency_pairs.csv / consistency_matrix.csv / consistency_matrix.png/.svg.
+within_condition_pairs.csv / within_condition_summary.csv: seed reproducibility.
+The configuration-level manifest records input hashes, settings and exclusions.
+
+--smoke-test uses two training iterations and labels the matrix as a smoke test.
+This is validation only, not a scientific result. No full Quest jobs were submitted
+by the coding agent. Default production settings remain full training iterations.
