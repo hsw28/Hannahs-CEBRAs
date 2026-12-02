@@ -99,9 +99,10 @@ def embedding_for(x, y, train_end, kwargs, seed, cache, cache_only=False):
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
     model = CEBRA(**kwargs)
-    model.fit(x[:train_end], y[:train_end])
-    # Transform each split independently, avoiding temporal context from training in held-out embeddings.
-    z = np.concatenate([model.transform(x[:train_end]), model.transform(x[train_end:])])
+    if train_end != len(x):
+        raise ValueError('Full-trial analysis requires all samples for training')
+    model.fit(x, y)
+    z = model.transform(x)
     loss = float(model.state_dict_['loss'][-1])
     model.save(str(base.with_suffix('.pt')))
     np.savez_compressed(base.with_suffix('.npz'), embedding=z, labels=y, train_end=train_end, loss=loss)
@@ -110,7 +111,7 @@ def embedding_for(x, y, train_end, kwargs, seed, cache, cache_only=False):
 
 
 def summarize(output):
-    output = output / 'pointwise'
+    output = output / 'full_trial'
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -127,11 +128,7 @@ def summarize(output):
         part.to_csv(output / ('rat' + rat) / 'results.csv', index=False)
     fig, ax = plt.subplots(figsize=(7, 4))
     for i, (rat, group) in enumerate(data.groupby('rat', sort=True)):
-        for offset, (kind, part) in zip([-.12, .12], group.groupby('comparison', sort=True)):
-            color = 'tab:blue' if kind == 'held_out' else 'tab:orange'
-            ax.scatter(np.full(len(part), i + offset), part.mean_r2, alpha=.3, s=12, color=color)
-            ax.scatter(i + offset, part.mean_r2.mean(), marker='D', color=color,
-                       label=kind.replace('_', ' ') if i == 0 else None)
+        ax.scatter(i, group.mean_r2.mean(), marker='D', color='tab:blue')
     ax.set_xticks(range(data.rat.nunique()))
     ticks = []
     for rat, part in data.groupby('rat', sort=True):
@@ -141,7 +138,6 @@ def summarize(output):
     ax.set(xlabel='Rat', ylabel='Bidirectional sample-wise consistency (R²)',
            title=('SMOKE TEST — ' if data.smoke_test.any() else '') + 'A(n)–extinction: individual trial samples')
     ax.set_ylim(min(0, float(data.mean_r2.min()) - .05), 1.02)
-    ax.legend()
     fig.tight_layout()
     fig.savefig(output / 'An_extinction_consistency.png', dpi=200)
     fig.savefig(output / 'An_extinction_consistency.svg')
@@ -165,7 +161,7 @@ def main():
         return
     if not args.rat or not args.data_dir or args.repeats < 1:
         parser.error('--rat, --data-dir and positive --repeats required')
-    directory = args.output / 'pointwise' / ('rat' + args.rat)
+    directory = args.output / 'full_trial' / ('rat' + args.rat)
     directory.mkdir(parents=True, exist_ok=True)
     sessions = {s: load_session(args.data_dir, s) for s in ['An', 'Ext']}
     kwargs = model_kwargs(args.rat, args.smoke_test)
@@ -173,16 +169,16 @@ def main():
                     selection='Lowest final training loss independently per session from the requested candidate fits (default 20); no selection on consistency or held-out scores',
                     reference='Not included: supplied A1 identity is not verified as A(n-1); decoding accuracy is not consistency',
                     scoring='legacy_samplewise_v1: truncate individual sample sequences to common length; CEBRA between=runs; directional OLS fit and score on the same samples; no phase averaging or centroid normalization',
-                    split='First floor(0.75*n_trials) complete trials train CEBRA; remaining complete trials held out',
-                    unequal_counts='Within each split pair trials by chronological ordinal and samples by within-trial position; truncate the longer split to the shorter complete-trial count',
+                    split='None: all eligible trial samples used for both CEBRA training and consistency scoring',
+                    unequal_counts='Pair trials by chronological ordinal and samples by within-trial position; truncate the longer session to the shorter complete-trial count',
                     preprocessing='Original label row 0; positive labels only; pairs 1:2,...,9:10 form five bins; no neural normalization',
-                    limitations='Trial-ordinal pairing is an assumption, not matched biological trials. Regression fit and score use the same samples, including for held-out CEBRA embeddings. Legacy consistency trained on all samples; these reused models retain the 37/13 split. This is not claimed as a paper between-datasets reproduction.',
+                    limitations='Trial-ordinal pairing is an assumption, not matched biological trials. CEBRA training and regression fit/score use all eligible samples; no held-out evaluation. This is not claimed as a paper between-datasets reproduction.',
                     sessions={s: dict(trials=n, neurons=x.shape[1], samples=len(y)) for s, (x,y,n) in sessions.items()})
     (directory / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     print(json.dumps(metadata, indent=2), flush=True)
     if args.preflight:
         return
-    cache = args.output / ('rat' + args.rat) / 'cache'
+    cache = directory / 'cache'
     cache.mkdir(parents=True, exist_ok=True)
     rows = []
     best = {}
@@ -190,9 +186,9 @@ def main():
     for repeat in range(args.repeats):
         embeddings = {}
         for session, (x, y, n) in sessions.items():
-            train_trials = int(.75 * n)
-            if train_trials < 2 or n - train_trials < 2:
-                raise ValueError('At least two trials per split required')
+            train_trials = n
+            if n < 2:
+                raise ValueError('At least two complete trials required')
             z, loss = embedding_for(x, y, train_trials * 10, kwargs, args.seed + repeat, cache, cache_only=args.score_only)
             if not np.isfinite(loss):
                 raise ValueError('Nonfinite final training loss')
@@ -203,17 +199,16 @@ def main():
         print('Completed candidate {}/{}'.format(repeat+1,args.repeats), flush=True)
     embeddings = {s: values[:4] for s, values in best.items()}
     (directory / 'selection.json').write_text(json.dumps({s: dict(seed=v[4], final_loss=v[3], candidates=args.repeats) for s,v in best.items()}, indent=2))
-    for kind in ['held_out', 'training']:
+    for kind in ['full_trial']:
         selected = {}
         for session, (z, y, end, loss) in embeddings.items():
-            sl = slice(end, None) if kind == 'held_out' else slice(None, end)
-            selected[session] = (z[sl], y[sl])
+            selected[session] = (z, y)
         ab, ba = score_pair(*selected['An'], *selected['Ext'])
         row = dict(scoring_method='legacy_samplewise_v1', rat=args.rat, candidates_per_session=args.repeats, selection='lowest final training loss', comparison=kind,
                    An_date=DATES[args.rat][0], Ext_date=DATES[args.rat][1],
                    An_to_Ext_r2=ab, Ext_to_An_r2=ba, mean_r2=(ab+ba)/2,
                    label_scheme='five divisions; expected-US; post–expected-US',
-                   held_out_trials=kind=='held_out', smoke_test=args.smoke_test)
+                   held_out_trials=False, smoke_test=args.smoke_test)
         for s in sessions:
             row[s+'_trials'] = sessions[s][2]
             row[s+'_train_trials'] = embeddings[s][2]//10

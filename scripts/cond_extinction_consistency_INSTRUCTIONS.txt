@@ -1,83 +1,51 @@
-A(n)–extinction: corrected sample-wise consistency
-================================================
-The former five-centroid scores are superseded. Their files are preserved.
-New outputs go under OUTPUT/pointwise; models remain under OUTPUT/ratXXXX/cache.
+A(n)–extinction: regular CEBRA consistency
+=======================================
+Train 20 independent models per session on ALL eligible trial samples. Select
+the lowest final training loss separately for An and extinction. Transform all
+samples using the selected models and call CEBRA consistency_score with
+between='runs', as in consistency.py. Report both directions and their mean.
+No phase averaging, extra embedding normalization, or held-out split.
 
-Training settings: five label divisions, 3D offset10-model, original rat-specific
-parameters. Twenty independent candidates per session; select lowest final
-training loss independently for An and extinction. No selection on consistency.
+Five training-label divisions, 3D embeddings, original rat-specific parameters.
+Original positive labels 1..10 become (1,2), (3,4), (5,6), (7,8), (9,10).
+All ten positive samples per trial are retained, including expected-US and
+post–expected-US. Pretrial/intertrial samples are excluded as in the '5 0' code.
+Each session uses its own neurons; no cell registration.
 
-Source audit
-------------
-cond_consistencyAB_saved4.py (and dimensions variants) align initial labels,
-truncate sessions to a common length, fit independent models, transform their
-training data and call consistency.py. That helper truncates individual embedding
-sequences and calls CEBRA consistency_score(between='runs'). It neither averages
-by phase nor uses between='datasets'. Linear regression is fit and scored on the
-same sample pairs in each direction. We now use exactly that scoring operation.
-We do not claim this is a verified reproduction of a paper between-dataset metric.
+Sessions from tebc_paper_data1.mat:
+0222: An 2023-05-09; last named extinction 2023-06-05
+0313: An 2023-05-31; last named extinction 2023-06-13
+0314: An 2023-05-22; last named extinction 2023-06-01
+All six exports have 50 complete trials, hence 500 training/scoring samples.
+The array-only files assume the previously verified exports and dates.
 
-All individual positive-labeled trial samples are retained: ten samples per trial,
-with original labels 1..10 paired into five training-label bins. No centroid
-averaging or additional vector normalization. The final bins remain expected-US
-and post–expected-US for extinction. Pretrial/intertrial data are excluded as in
-the source '5 0' command. Each session uses its own neurons.
+Samples are paired in chronological trial order and within-trial position.
+Unequal lengths are truncated to the shorter complete-trial count. Labels must
+match at every paired position. This is ordinal pairing, not biological trial
+identity. Training and regression scoring are in-sample, as in the old helper.
+This follows the repository metric, not a separately verified paper procedure.
+The legacy script additionally truncates unequal recordings before training;
+this script trains each session on all eligible samples, then truncates scoring.
 
-Alignment pairs the first trial in one scored split with the first trial in the
-other, then the second with the second, matching within-trial sample positions.
-This is chronological ordinal correspondence, NOT matched biological trials.
-Labels must agree at every paired position. Incomplete/reordered input trials
-are rejected. Unequal counts are handled by dropping trailing complete trials
-from the longer scored split. CSV files record available/scored/discarded trials
-and paired sample counts. This operation measures sample-wise linear agreement
-under the ordinal-pairing assumption, not similarity of arbitrary point clouds.
+After pushing and pulling, submit on Quest:
+  sbatch ~/Programming/Hannahs-CEBRAs/SLURM/cond_extinction_consistency.sh
 
-Reuse and held-out status
--------------------------
-The extinction models already trained retain their 37 training / 13 held-out
-trial split (50 trials total per session). This split differs from the legacy
-consistency script, which trained on all supplied samples. Reusing the saved
-models corrects scoring without claiming identical historical training.
-Both training (370 paired samples) and held-out (130 paired samples) consistency
-are reported for the current six recordings. 'Held out' refers ONLY to CEBRA:
-the alignment regression is fit and scored on those same held-out sample pairs.
-No regression-generalization claim is made. Chronological extinction progression
-and arbitrary trial-ordinal pairing can affect scores.
+Do NOT use --score-only for this initial rerun: previous 37/13-split models are
+incompatible. New models/results go under OUTPUT/full_trial/ratXXXX; all prior
+outputs are preserved. Interrupted full-trial runs can resume compatible caches.
+Default OUTPUT is /projects/p32072/data_eyeblink/extinction_consistency_5div.
+Account/partition b1227; 20 candidates/session; two rats concurrently.
 
-Verified source dates in tebc_paper_data1.mat:
-0222: An 2023-05-09, last named extinction 2023-06-05 (10 extinction sessions)
-0313: An 2023-05-31, last named extinction 2023-06-13 (4 extinction sessions)
-0314: An 2023-05-22, last named extinction 2023-06-01 (3 extinction sessions)
-Dates assume the specified array-only exports. Files: traceAn.mat, eyeblinkAn.mat,
-traceExt.mat, eyeblinkExt.mat. Trace orientation neurons x time; first label row.
-Quest folders use rat0222, rat0313, rat314; Python keys use 0222, 0313, 0314.
+After all three jobs complete:
+  conda activate ratinabox
+  python ~/Programming/Hannahs-CEBRAs/scripts/cond_extinction_consistency.py --summarize --output /projects/p32072/data_eyeblink/extinction_consistency_5div
 
-Scoring-only rerun on Quest after pulling updated code
-----------------------------------------------------
-conda activate ratinabox
-for rat in 0222 0313 0314; do
-    folder=$rat
-    if [ "$rat" = 0314 ]; then folder=314; fi
-    python ~/Programming/Hannahs-CEBRAs/scripts/cond_extinction_consistency.py \
-        --rat "$rat" --data-dir "/projects/p32072/data_eyeblink/rat${folder}/cebra_variables" \
-        --output /projects/p32072/data_eyeblink/extinction_consistency_5div \
-        --score-only || break
-done
-python ~/Programming/Hannahs-CEBRAs/scripts/cond_extinction_consistency.py \
-    --summarize --output /projects/p32072/data_eyeblink/extinction_consistency_5div
+Combined table and plot: OUTPUT/full_trial/per_rat_results.csv and
+OUTPUT/full_trial/An_extinction_consistency.png/.svg.
+Each rat directory has metadata.json, candidate_losses.csv, selection.json,
+run_scores.csv, summary.csv, results.csv (after summary), and cache/ with models,
+embeddings, labels, losses, input hashes, and configuration provenance.
 
-Use the actual original OUTPUT directory if the run was saved elsewhere.
---score-only refuses to train if any candidate's matching cache is absent.
-Hashes verify input data, preprocessing split, model parameters, seed, and CEBRA
-version. Do not remove --score-only to bypass a cache error without investigating.
-The SLURM script also forwards --score-only if submitted as a batch job.
-
-For fresh training: sbatch ~/Programming/Hannahs-CEBRAs/SLURM/cond_extinction_consistency.sh
-Default account/partition b1227, 20 candidates per session, two rats concurrently.
-Do not run concurrent jobs for the same output and rat.
-
-Outputs: pointwise/per_rat_results.csv, pointwise/An_extinction_consistency.png
-and .svg; pointwise/ratXXXX/run_scores.csv, results.csv (after summary), metadata,
-candidate losses, selected seeds/losses. Prior phase-average results are untouched.
-No An–An-1 reference is included: no directly comparable conditioning consistency
-results have been identified. Decoding accuracy is not a consistency reference.
+Quest data folders: rat0222, rat0313, rat314 (mapped to Python parameter 0314).
+Required files: traceAn.mat, eyeblinkAn.mat, traceExt.mat, eyeblinkExt.mat.
+No verified comparable An–An-1 consistency reference is currently included.
