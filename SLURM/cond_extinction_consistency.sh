@@ -10,11 +10,15 @@
 #SBATCH --time=18:00:00
 #SBATCH --job-name=cebra_extinction
 #SBATCH --output=cebra_extinction.%A_%a.out
+#SBATCH --mail-type=BEGIN,END,FAIL,ARRAY_TASKS
+#SBATCH --mail-user=hsw@northwestern.edu
 
-set -euo pipefail
+# Conda activation hooks may read unset variables (e.g. MKL_INTERFACE_LAYER).
+set -eo pipefail
 module purge
 eval "$(conda shell.bash hook)"
 conda activate ratinabox
+set -u
 rats=(0222 0313 314)
 rat_folder=${rats[$SLURM_ARRAY_TASK_ID]}
 rat=$rat_folder
