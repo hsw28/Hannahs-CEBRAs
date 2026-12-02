@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent-session CEBRA, five-phase alignment, bidirectional linear R²."""
+"""Independent-session CEBRA, sample-wise alignment, bidirectional linear R²."""
 import argparse
 import hashlib
 import json
@@ -48,20 +48,21 @@ def load_session(directory, session):
     return x, labels, len(y) // 10
 
 
-def phase_centroids(embedding, labels):
-    centers = np.array([embedding[labels == k].mean(axis=0) for k in range(1, 6)])
-    norms = np.linalg.norm(centers, axis=1, keepdims=True)
-    if not np.isfinite(centers).all() or (norms == 0).any():
-        raise ValueError('Missing phase or zero/nonfinite centroid')
-    return centers / norms
-
-
 def score_pair(a, ya, b, yb):
-    a, b = phase_centroids(a, ya), phase_centroids(b, yb)
-    # Same directional OLS fit-and-score operation as CEBRA's consistency metric.
-    # Explicit centroids retain all FIVE labels, including the maximum label.
+    """Legacy consistency.py truncation + CEBRA OLS on individual samples.
+
+    Validated complete trials are paired by chronological ordinal, not identity.
+    Labels validate correspondence; they are not used to average embeddings.
+    """
+    n = min(len(a), len(b))
+    if len(a) != len(ya) or len(b) != len(yb) or n < 10 or n % 10:
+        raise ValueError('Expected embedding/label pairs comprising complete ten-sample trials')
+    if not np.array_equal(ya[:n], yb[:n]):
+        raise ValueError('Task labels do not match at paired sample positions')
+    if not np.isfinite(a).all() or not np.isfinite(b).all():
+        raise ValueError('Nonfinite embedding')
     from cebra.integrations.sklearn.metrics import consistency_score
-    scores, pairs, _ = consistency_score(embeddings=[a, b], between='runs')
+    scores, pairs, _ = consistency_score(embeddings=[a[:n], b[:n]], between='runs')
     directional = {tuple(pair): float(score) for pair, score in zip(pairs, scores)}
     return directional[(0, 1)], directional[(1, 0)]
 
@@ -79,7 +80,7 @@ def model_kwargs(rat, smoke=False):
     return p
 
 
-def embedding_for(x, y, train_end, kwargs, seed, cache):
+def embedding_for(x, y, train_end, kwargs, seed, cache, cache_only=False):
     import torch
     import cebra
     from cebra import CEBRA
@@ -90,6 +91,8 @@ def embedding_for(x, y, train_end, kwargs, seed, cache):
     if base.with_suffix('.npz').exists():
         with np.load(base.with_suffix('.npz')) as saved:
             return saved['embedding'], float(saved['loss'])
+    if cache_only:
+        raise FileNotFoundError('Scoring-only mode: compatible cache missing: ' + str(base.with_suffix('.npz')))
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -107,6 +110,7 @@ def embedding_for(x, y, train_end, kwargs, seed, cache):
 
 
 def summarize(output):
+    output = output / 'pointwise'
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -134,8 +138,9 @@ def summarize(output):
         row = part.iloc[0]
         ticks.append('{}\n{} → {}\n{} / {} trials'.format(rat, row.An_date, row.Ext_date, row.An_trials, row.Ext_trials))
     ax.set_xticklabels(ticks, fontsize=8)
-    ax.set(xlabel='Rat', ylabel='Bidirectional phase-aligned consistency (R²)',
-           title=('SMOKE TEST — ' if data.smoke_test.any() else '') + 'A(n)–extinction: five task phases')
+    ax.set(xlabel='Rat', ylabel='Bidirectional sample-wise consistency (R²)',
+           title=('SMOKE TEST — ' if data.smoke_test.any() else '') + 'A(n)–extinction: individual trial samples')
+    ax.set_ylim(min(0, float(data.mean_r2.min()) - .05), 1.02)
     ax.legend()
     fig.tight_layout()
     fig.savefig(output / 'An_extinction_consistency.png', dpi=200)
@@ -152,6 +157,7 @@ def main():
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--preflight', action='store_true')
     parser.add_argument('--smoke-test', action='store_true')
+    parser.add_argument('--score-only', action='store_true', help='Use cached embeddings only; never train')
     parser.add_argument('--summarize', action='store_true')
     args = parser.parse_args()
     if args.summarize:
@@ -159,25 +165,25 @@ def main():
         return
     if not args.rat or not args.data_dir or args.repeats < 1:
         parser.error('--rat, --data-dir and positive --repeats required')
-    directory = args.output / ('rat' + args.rat)
+    directory = args.output / 'pointwise' / ('rat' + args.rat)
     directory.mkdir(parents=True, exist_ok=True)
     sessions = {s: load_session(args.data_dir, s) for s in ['An', 'Ext']}
     kwargs = model_kwargs(args.rat, args.smoke_test)
     metadata = dict(rat=args.rat, dates=DATES[args.rat], phases=PHASES, kwargs=kwargs,
                     selection='Lowest final training loss independently per session from the requested candidate fits (default 20); no selection on consistency or held-out scores',
                     reference='Not included: supplied A1 identity is not verified as A(n-1); decoding accuracy is not consistency',
-                    scoring='All five normalized phase centroids; directional OLS R2, averaged across directions. OLS is fit and scored on the same centroids.',
+                    scoring='legacy_samplewise_v1: truncate individual sample sequences to common length; CEBRA between=runs; directional OLS fit and score on the same samples; no phase averaging or centroid normalization',
                     split='First floor(0.75*n_trials) complete trials train CEBRA; remaining complete trials held out',
-                    unequal_counts='Each session contributes all samples in each scored phase; no cross-session truncation or trial pairing',
+                    unequal_counts='Within each split pair trials by chronological ordinal and samples by within-trial position; truncate the longer split to the shorter complete-trial count',
                     preprocessing='Original label row 0; positive labels only; pairs 1:2,...,9:10 form five bins; no neural normalization',
-                    limitations='Only five phase centroids in 3D; scores can be optimistic and do not measure within-phase variability. Repeats are not independent animals.',
+                    limitations='Trial-ordinal pairing is an assumption, not matched biological trials. Regression fit and score use the same samples, including for held-out CEBRA embeddings. Legacy consistency trained on all samples; these reused models retain the 37/13 split. This is not claimed as a paper between-datasets reproduction.',
                     sessions={s: dict(trials=n, neurons=x.shape[1], samples=len(y)) for s, (x,y,n) in sessions.items()})
     (directory / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     print(json.dumps(metadata, indent=2), flush=True)
     if args.preflight:
         return
-    cache = directory / 'cache'
-    cache.mkdir(exist_ok=True)
+    cache = args.output / ('rat' + args.rat) / 'cache'
+    cache.mkdir(parents=True, exist_ok=True)
     rows = []
     best = {}
     candidates = []
@@ -187,7 +193,7 @@ def main():
             train_trials = int(.75 * n)
             if train_trials < 2 or n - train_trials < 2:
                 raise ValueError('At least two trials per split required')
-            z, loss = embedding_for(x, y, train_trials * 10, kwargs, args.seed + repeat, cache)
+            z, loss = embedding_for(x, y, train_trials * 10, kwargs, args.seed + repeat, cache, cache_only=args.score_only)
             if not np.isfinite(loss):
                 raise ValueError('Nonfinite final training loss')
             candidates.append(dict(session=session, seed=args.seed+repeat, final_loss=loss))
@@ -203,7 +209,7 @@ def main():
             sl = slice(end, None) if kind == 'held_out' else slice(None, end)
             selected[session] = (z[sl], y[sl])
         ab, ba = score_pair(*selected['An'], *selected['Ext'])
-        row = dict(rat=args.rat, candidates_per_session=args.repeats, selection='lowest final training loss', comparison=kind,
+        row = dict(scoring_method='legacy_samplewise_v1', rat=args.rat, candidates_per_session=args.repeats, selection='lowest final training loss', comparison=kind,
                    An_date=DATES[args.rat][0], Ext_date=DATES[args.rat][1],
                    An_to_Ext_r2=ab, Ext_to_An_r2=ba, mean_r2=(ab+ba)/2,
                    label_scheme='five divisions; expected-US; post–expected-US',
@@ -211,9 +217,12 @@ def main():
         for s in sessions:
             row[s+'_trials'] = sessions[s][2]
             row[s+'_train_trials'] = embeddings[s][2]//10
-            row[s+'_scored_trials'] = len(selected[s][1])//10
+            row[s+'_available_trials'] = len(selected[s][1])//10
+            row[s+'_scored_trials'] = min(len(selected['An'][1]), len(selected['Ext'][1]))//10
+            row[s+'_discarded_trials'] = row[s+'_available_trials'] - row[s+'_scored_trials']
             row[s+'_final_loss'] = embeddings[s][3]
             row[s+'_selected_seed'] = best[s][4]
+        row['paired_samples'] = min(len(selected['An'][1]), len(selected['Ext'][1]))
         rows.append(row)
     pd.DataFrame(rows).to_csv(directory / 'run_scores.csv', index=False)
     # Each array job owns its rat's directory; combine across rats separately.

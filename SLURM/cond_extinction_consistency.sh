@@ -30,4 +30,4 @@ output=${OUTPUT_DIR:-/projects/p32072/data_eyeblink/extinction_consistency_5div}
 export OMP_NUM_THREADS=1
 python "$repo/scripts/cond_extinction_consistency.py" \
   --rat "$rat" --data-dir "/projects/p32072/data_eyeblink/rat${rat_folder}/cebra_variables" \
-  --output "$output" --repeats "${REPEATS:-20}"
+  --output "$output" --repeats "${REPEATS:-20}" "$@"
