@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=10G
-#SBATCH --time=34:00:00
+#SBATCH --time=48:00:00
 #SBATCH --job-name=cebra_grid_0222cosine
 #SBATCH --output=AM_SLURM_out.%j.out
 #SBATCH --mail-type=BEGIN,END,FAIL
@@ -42,7 +42,7 @@ srun python -u "${PROJECT}/scripts/pos_decoding_AvsB_grid.py" \
     ./posAn.mat \
     ./posA1.mat \
     --distance cosine \
-    --learning_rate 0.0000075,0.00001,0.000015 \
-    --min_temperature 1.0,1.5,2.0,3.0 \
-    --max_iterations 40000,60000,80000
+    --learning_rate 0.0000005,0.000005,0.00005,.0005 \
+    --min_temperature 0.000000001,1.33,2.0,3.0 \
+    --max_iterations 25000,40000,60000,80000
 echo "Finished: $(date)"

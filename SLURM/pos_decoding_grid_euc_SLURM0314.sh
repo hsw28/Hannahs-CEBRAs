@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=12G
-#SBATCH --time=44:00:00
+#SBATCH --time=48:00:00
 #SBATCH --job-name=cebra_grid
 #SBATCH --output=AM_SLURM_out.%j.out
 #SBATCH --mail-type=BEGIN,END,FAIL
@@ -44,9 +44,9 @@ srun python -u "${PROJECT}/scripts/pos_decoding_AvsB_grid2.py" \
     ./posAn.mat \
     ./posA1.mat \
     --distance euclidean \
-    --learning_rate 0.0000005,0.000001,0.0005,0.001 \
-    --min_temperature 0.000000001 \
-    --max_iterations 20000,40000,80000,140000,200000,240000
+    --learning_rate 0.0000005,0.000005,0.00005,.0005 \
+    --min_temperature 0.000000001,1.33,2.0,3.0 \
+    --max_iterations 25000,40000,60000,80000
 #    --learning_rate 0.00005,0.0001 \
 #    --min_temperature 0.000000001,1.5 \
 #    --max_iterations 80000,140000,200000
