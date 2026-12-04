@@ -97,7 +97,10 @@ def pos_score(emb_train, emb_test, label_train, label_test, n_neighbors=36,
         # the test trajectory here so every within-session and transfer score
         # uses the same movement criterion without altering CEBRA training.
         from ca_velocity import ca_velocity
-        test_mask = np.asarray(ca_velocity(targets) >= 4, dtype=bool)
+        # ca_velocity returns one value per transition (N-1). Align each
+        # transition speed with its later position sample and mark the first
+        # sample ineligible rather than shortening the mask.
+        test_mask = np.r_[False, np.asarray(ca_velocity(targets) >= 4, dtype=bool)]
         if not test_mask.any():
             test_mask = np.ones(len(targets), dtype=bool)
     return position_metrics(targets, prediction, mask=test_mask)
