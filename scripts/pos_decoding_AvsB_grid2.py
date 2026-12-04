@@ -95,10 +95,8 @@ def main():
         high_vel_indices_A = high_vel_indices_A + 1
     if high_vel_indices_B.size > 0 and high_vel_indices_B[-1] + 1 < len(PosB):
         high_vel_indices_B = high_vel_indices_B + 1
-    PosA = PosA[high_vel_indices_A]
-    PosB = PosB[high_vel_indices_B]
-    traceA = traceA[high_vel_indices_A]
-    traceB = traceB[high_vel_indices_B]
+    # Keep contiguous recordings. Speed is used for optional scoring masks;
+    # deleting rows would create false temporal neighbors for offset10-model.
 
 
 

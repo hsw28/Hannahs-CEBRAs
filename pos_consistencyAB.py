@@ -47,14 +47,19 @@ def prepare_session(trace, position, prepared=False, min_speed=4):
         if len(position) < len(trace):
             raise ValueError('Downsampled position is shorter than neural data.')
         position = position[:len(trace)]
-        # Assign inter-frame speed to the ending frame, consistently at boundaries.
+        # Keep the contiguous recording for CEBRA. Use speed only as a
+        # scoring mask; deleting rows would create false temporal neighbors.
+        moving = np.zeros(len(position), dtype=bool)
         keep = np.flatnonzero(ca_velocity(position) >= min_speed) + 1
-        trace, position = trace[keep], position[keep]
+        moving[keep[keep < len(moving)]] = True
     if len(trace) != len(position) or len(trace) < 20:
         raise ValueError('Need matching neural/position lengths and at least 20 samples.')
     if not np.isfinite(trace).all() or not np.isfinite(position).all():
         raise ValueError('Neural data and positions must be finite.')
-    return np.asarray(trace, dtype=np.float32), np.asarray(position, dtype=np.float32)
+    if prepared:
+        moving = np.ones(len(trace), dtype=bool)
+    return (np.asarray(trace, dtype=np.float32),
+            np.asarray(position, dtype=np.float32), moving)
 
 
 def match_positions(a, b, max_distance, min_pairs):
@@ -231,10 +236,12 @@ def run_analysis(sessions, config, output, repeats=20, seed=42, max_distance=2.,
         if 'input_fingerprints' not in previous:
             print('Legacy output: neural inputs have no saved hashes; use the original input files.', flush=True)
     output.mkdir(parents=True, exist_ok=resume)
-    ia, ib, distance = match_positions(sessions[0][1], sessions[1][1], max_distance,
-                                      max(min_pairs, config['output_dimension'] + 2))
+    mask_a, mask_b = sessions[0][2], sessions[1][2]
+    ia0, ib0, distance = match_positions(sessions[0][1][mask_a], sessions[1][1][mask_b], max_distance,
+                                         max(min_pairs, config['output_dimension'] + 2))
+    ia, ib = np.flatnonzero(mask_a)[ia0], np.flatnonzero(mask_b)[ib0]
     manifest = dict(config=config, repeats=repeats, seed=seed, max_match_distance=max_distance,
-                    matched_samples=len(ia), matching='mutual nearest x/y; common coordinate system required',
+                    matched_samples=len(ia), matching='mutual nearest x/y among speed-qualified samples; full contiguous recordings used for CEBRA',
                     score='CEBRA linear regression R2 on position-matched individual samples; in-sample',
                     control='fixed neural-row permutation for training; transform original neural rows',
                     all_run_embeddings='all_runs/{model}/run_{run:03d}.npz; zero-based run indices',
@@ -249,7 +256,7 @@ def run_analysis(sessions, config, output, repeats=20, seed=42, max_distance=2.,
     aligned, losses = [], []
     for k, name in enumerate(names):
         session = k % 2
-        x, y = sessions[session]
+        x, y = sessions[session][:2]
         embedding, records = fit_best(x, y, config, repeats, seed + k * repeats,
                                        output, name, k >= 2, resume=resume)
         np.savez_compressed(output / (name + '_embedding.npz'), embedding=embedding, position=y)

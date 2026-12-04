@@ -91,14 +91,8 @@ if high_vel_indices_An.size > 0 and high_vel_indices_An[-1] + 1 < len(PosAn):
 if high_vel_indices_B1.size > 0 and high_vel_indices_B1[-1] + 1 < len(PosB1):
     high_vel_indices_B1 = high_vel_indices_B1 + 1
 
-PosA1 = PosA1[high_vel_indices_A1]
-PosAn = PosAn[high_vel_indices_An]
-PosB1 = PosB1[high_vel_indices_B1]
-
-traceA1An_A1 = traceA1An_A1[high_vel_indices_A1]
-traceA1An_An = traceA1An_An[high_vel_indices_An]
-traceAnB1_An = traceAnB1_An[high_vel_indices_An]
-traceAnB1_B1 = traceAnB1_B1[high_vel_indices_B1]
+# Keep contiguous recordings; speed filtering by row would create false
+# temporal neighbors for offset10-model.
 
 parameter_set = parameter_sets[args.parameter_set_name]
 pos_compare_iterations_cos_fixed(traceA1An_An, traceAnB1_An, traceA1An_A1, traceAnB1_B1, PosAn, PosA1, PosB1, args.iterations, parameter_set)

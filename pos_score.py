@@ -30,7 +30,7 @@ def shuffle_positions(label_train, rng=None):
     return labels[rng.permutation(len(labels))].copy()
 
 
-def position_metrics(label_test, prediction):
+def position_metrics(label_test, prediction, mask=None):
     """Return R², pooled coordinate median AE, mean distance, median distance.
 
     Distances are Euclidean per frame (2D for x/y inputs), in the input position
@@ -41,6 +41,13 @@ def position_metrics(label_test, prediction):
     prediction = _matrix(prediction, "prediction")
     if labels.shape != prediction.shape:
         raise ValueError("prediction and label_test must have matching shapes")
+    if mask is not None:
+        mask = np.asarray(mask, dtype=bool).ravel()
+        if len(mask) != len(labels):
+            raise ValueError("test mask must match the number of test samples")
+        if not mask.any():
+            raise ValueError("test mask contains no eligible samples")
+        labels, prediction = labels[mask], prediction[mask]
     residual = prediction - labels
     distances = np.linalg.norm(residual, axis=1)
     score = r2_score(labels, prediction) if len(labels) >= 2 else float("nan")
@@ -63,7 +70,7 @@ def position_center_score(label_train, label_test):
 
 
 def pos_score(emb_train, emb_test, label_train, label_test, n_neighbors=36,
-              metric="euclidean"):
+              metric="euclidean", test_mask=None):
     """Fit continuous kNN regression and score true test positions.
 
     Always regress, including integer-valued coordinates (CEBRA's automatic
@@ -84,4 +91,13 @@ def pos_score(emb_train, emb_test, label_train, label_test, n_neighbors=36,
         raise ValueError("n_neighbors must be an integer between 1 and the training sample count")
     decoder = KNeighborsRegressor(n_neighbors=n_neighbors, metric=metric)
     decoder.fit(train, labels)
-    return position_metrics(targets, decoder.predict(test))
+    prediction = decoder.predict(test)
+    if test_mask is None:
+        # Legacy position callers do not pass an explicit mask. Derive it from
+        # the test trajectory here so every within-session and transfer score
+        # uses the same movement criterion without altering CEBRA training.
+        from ca_velocity import ca_velocity
+        test_mask = np.asarray(ca_velocity(targets) >= 4, dtype=bool)
+        if not test_mask.any():
+            test_mask = np.ones(len(targets), dtype=bool)
+    return position_metrics(targets, prediction, mask=test_mask)

@@ -81,9 +81,10 @@ def run_analysis(reference, reference_manifest, saved, session, output, animal,
     import matplotlib.pyplot as plt
 
     config = dict(reference_manifest['config'], device=device)
-    x, y = session
-    ia, ip, distances = match_positions(saved['An'][1], y, max_distance,
-                                        max(min_pairs, config['output_dimension'] + 2))
+    x, y, moving = session
+    ia, ip0, distances = match_positions(saved['An'][1], y[moving], max_distance,
+                                         max(min_pairs, config['output_dimension'] + 2))
+    ip = np.flatnonzero(moving)[ip0]
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     manifest = dict(config=config, parameter_group=parameter_group, animal=animal, repeats=repeats,
