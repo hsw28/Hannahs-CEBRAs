@@ -1,0 +1,43 @@
+Matched Fig. 4 PCA baseline, run 2026-12-02
+
+Historical PCA/CEBRA results only. LDA was subsequently added but has not been
+run. The current driver writes the three-method analysis to a separate folder,
+matched_trial_reanalysis_pca_lda_cebra; the values below are from the old run.
+
+Comparison     PCA       CEBRA     CEBRA minus PCA
+A(n)->A(n)     22.389%   81.323%   +58.934 percentage points
+A(n)->B(1)     24.745%   80.076%   +55.331 percentage points
+B(1)->B(1)     26.781%   79.022%   +52.241 percentage points
+
+Each mean summarizes 20 ordered cross-rat pairs, after averaging 20 common
+trial splits per pair. Five animals contribute overlapping pairs; these are
+descriptive comparisons, not 20 independent biological replicates. No
+significance test or equivalence test has been performed.
+
+Both methods use 3D representations, identical neural rows, mean labeled
+centroids, calibration-only latent z-scoring, orthogonal alignment without
+scaling, and balanced multinomial logistic decoding with C=0.1. CEBRA uses
+the original aligned average of 20 runs; PCA uses ordinary single-frame
+neural features and a single deterministic SVD. CEBRA's temporal receptive
+field is not matched by this simple PCA baseline.
+
+Interpretation: CEBRA has higher task-epoch decoding accuracy than this PCA
+baseline under the same task-informed alignment protocol. This does not
+demonstrate transfer without target labels or isolate neural geometry from
+the effect of common supervised labels. Both embeddings saw evaluation
+trials during fitting; CEBRA also saw their epoch labels. Therefore the
+comparison does not establish end-to-end generalization to unseen trials.
+
+These are newly generated trial splits, not the original sample-level
+splits that produced the caption. Same-session diagonal controls use
+disjoint decoder training/test trials and are excluded from these means.
+
+Input audit requires attention before a final manuscript claim: rat0314's
+exported labels differ from tebc_paper_data1.mat in both sessions. Retained
+B1 trial 24 starts at 1454.321 seconds; its nearest stored CS onset is
+1468.497645 seconds (14.176645 seconds later). Original labels are preserved
+to match CEBRA input, and no silent timing repair was made.
+
+Reproduce in MATLAB: addpath('matlab/fig4_pca'); run_fig4_pca_matlab;
+Output: outputs/fig4_pca_matlab/matched_trial_reanalysis/
+Input audit: outputs/fig4_pca_matlab/input_audit.csv

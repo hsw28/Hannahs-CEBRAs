@@ -1,4 +1,9 @@
 import sys
+if __name__ == '__main__':
+    sys.argv.extend(['--distance', 'euclidean', '--temperature-mode', 'constant'])
+    from cond_decoding_AvsB_grid_corrected import main as _corrected_main
+    _corrected_main()
+    raise SystemExit
 sys.stdout.reconfigure(line_buffering=True)
 sys.stderr.reconfigure(line_buffering=True)
 sys.path.append('/Users/Hannah/Programming/Hannahs-CEBRAs/')

@@ -14,6 +14,7 @@ from datetime import datetime
 from cebra import CEBRA
 from hold_out import hold_out
 from CSUS_score5 import CSUS_score5
+from scripts.cond_trial_utils import split_and_pack_trials, pack
 import gc
 
 #decodes conditioning in envB using envA.
@@ -29,12 +30,25 @@ import gc
 
 
 
-def fit_and_transform(cebra_model, trace_train, trace_test, test_trace, pos_train):
-    cebra_model.fit(trace_train, pos_train)
-    train_transformed = cebra_model.transform(trace_train)
-    test_transformed = cebra_model.transform(trace_test)
-    test_external_transformed = cebra_model.transform(test_trace)
-    return train_transformed, test_transformed, test_external_transformed
+def _task_embedding(model, packed):
+    z = model.transform(packed[0])
+    return np.concatenate([z[i:i + 10] for i in range(5, len(z), 20)])
+
+
+def fit_and_transform(cebra_model, train, test, external):
+    cebra_model.fit(train[0], train[1])
+    return (_task_embedding(cebra_model, train),
+            _task_embedding(cebra_model, test),
+            _task_embedding(cebra_model, external))
+
+
+def fit_shuffled_and_transform(cebra_model, train, test, external):
+    """Fit an independent CEBRA model on shuffled labels for the null control."""
+    shuffled_model = CEBRA(**cebra_model.get_params())
+    shuffled_model.fit(train[0], train[1])
+    return (_task_embedding(shuffled_model, train),
+            _task_embedding(shuffled_model, test),
+            _task_embedding(shuffled_model, external))
 
 
 def evaluate_transformed(train_transformed, test_transformed, test_external_transformed, pos_train, pos_test, test_pos):
@@ -108,24 +122,42 @@ def cond_compare_iterations5(traceA1An_An, traceAnB1_An, traceA1An_A1, traceAnB1
     try:
         for i in range(iterations):
 
-            traceA1An_An_train, traceA1An_An_test = hold_out(traceA1An_An, 75)
-            CSUSAn_train, CSUSAn_test = hold_out(CSUSAn, 75)
-            traceAnB1_An_train, traceAnB1_An_test = hold_out(traceAnB1_An, 75)
+            train_A, test_A = split_and_pack_trials(traceA1An_An, CSUSAn, bins=5)
+            train_B, test_B = split_and_pack_trials(traceAnB1_An, CSUSAn, bins=5)
+            external_A = pack(traceA1An_A1.reshape(-1, 10, traceA1An_A1.shape[1]),
+                              CSUSA1.reshape(-1, 10))
+            external_B = pack(traceAnB1_B1.reshape(-1, 10, traceAnB1_B1.shape[1]),
+                              CSUSB1.reshape(-1, 10))
+            CSUSAn_train, CSUSAn_test = train_A[2], test_A[2]
 
             indices = np.random.permutation(CSUSAn.shape[0])
 
             CSUSAn_shuffled = CSUSAn[indices]
+            n_train_task = len(CSUSAn_train)
+            CSUSAn_train_shuffled = CSUSAn_shuffled[:n_train_task]
+            CSUSAn_test_shuffled = CSUSAn_shuffled[n_train_task:]
 
-            CSUSAn_train_shuffled, CSUSAn_test_shuffled = hold_out(CSUSAn_shuffled, 75)
 
-
-            A1_transformed = fit_and_transform(cebra_model, traceA1An_An_train, traceA1An_An_test, traceA1An_A1, CSUSAn_train)
+            A1_transformed = fit_and_transform(cebra_model, train_A, test_A, external_A)
             regular_A1 = evaluate_transformed(*A1_transformed, CSUSAn_train, CSUSAn_test, CSUSA1)
-            shuffled_A1 = evaluate_transformed(*A1_transformed, CSUSAn_train_shuffled, CSUSAn_test_shuffled, CSUSA1)
 
-            B1_transformed = fit_and_transform(cebra_model, traceAnB1_An_train, traceAnB1_An_test, traceAnB1_B1, CSUSAn_train)
+            B1_transformed = fit_and_transform(cebra_model, train_B, test_B, external_B)
             regular_B1 = evaluate_transformed(*B1_transformed, CSUSAn_train, CSUSAn_test, CSUSB1)
-            shuffled_B1 = evaluate_transformed(*B1_transformed, CSUSAn_train_shuffled, CSUSAn_test_shuffled, CSUSB1)
+
+            train_A_shuffled = (train_A[0], train_A[1].copy(), train_A[2])
+            train_A_shuffled = (train_A_shuffled[0], train_A_shuffled[1], train_A_shuffled[2])
+            train_A_shuffled[1][5::20] = train_A_shuffled[1][5::20]
+            # Shuffle only task labels; padding remains the inter-trial label 0.
+            shuffled_task = CSUSAn_train_shuffled.copy()
+            train_A_shuffled[1][np.concatenate([np.arange(i + 5, i + 15) for i in range(0, len(train_A_shuffled[1]), 20)])] = shuffled_task
+            shuffled_A1_transformed = fit_shuffled_and_transform(cebra_model, train_A_shuffled, test_A, external_A)
+            shuffled_A1 = evaluate_transformed(
+                *shuffled_A1_transformed, CSUSAn_train_shuffled,
+                CSUSAn_test_shuffled, CSUSA1)
+            shuffled_B1_transformed = fit_shuffled_and_transform(cebra_model, train_A_shuffled, test_B, external_B)
+            shuffled_B1 = evaluate_transformed(
+                *shuffled_B1_transformed, CSUSAn_train_shuffled,
+                CSUSAn_test_shuffled, CSUSB1)
 
             # Flatten results into a single row per iteration
             results[i] = np.concatenate((np.ravel(regular_A1), np.ravel(regular_B1), np.ravel(shuffled_A1), np.ravel(shuffled_B1)))

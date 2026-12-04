@@ -143,6 +143,10 @@ elif how_many_divisions == 5:
     CSUSB1[CSUSB1 > 8] = 5
     CSUSB1[CSUSB1 == -1] = 0
 
+CSUSAn = CSUSAn.astype(np.int64, copy=False)
+CSUSA1 = CSUSA1.astype(np.int64, copy=False)
+CSUSB1 = CSUSB1.astype(np.int64, copy=False)
+
 
 parameter_set = parameter_sets[args.parameter_set_name]
 

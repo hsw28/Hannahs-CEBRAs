@@ -144,6 +144,13 @@ elif how_many_divisions == 10:
     CSUSA1[CSUSA1 == -1] = 0
     CSUSB1[CSUSB1 == -1] = 0
 
+# Phase labels are categorical. Keep the imported MAT files untouched, but
+# pass integer labels to CEBRA so repeated phase values are not interpreted as
+# a continuous coordinate by the time-delta sampler.
+CSUSAn = CSUSAn.astype(np.int64, copy=False)
+CSUSA1 = CSUSA1.astype(np.int64, copy=False)
+CSUSB1 = CSUSB1.astype(np.int64, copy=False)
+
 dimensions = how_many_divisions + args.pretrial_y_or_n
 
 parameter_set = parameter_sets[args.parameter_set_name]
