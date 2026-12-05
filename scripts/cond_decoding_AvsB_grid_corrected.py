@@ -34,6 +34,27 @@ def labels5(raw, divisions):
     return out.astype(np.int64), keep
 
 
+def complete_trials(trace, raw_labels, divisions):
+    """Extract only contiguous complete 10-frame trials before binning."""
+    trace = np.asarray(trace)
+    raw = np.asarray(raw_labels, dtype=float).ravel()
+    n = min(len(trace), len(raw))
+    trace, raw = trace[:n], raw[:n]
+    positive = raw > 0
+    starts = np.flatnonzero(positive & ~np.r_[False, positive[:-1]])
+    ends = np.flatnonzero(positive & ~np.r_[positive[1:], False]) + 1
+    accepted = []
+    for start, end in zip(starts, ends):
+        if end - start == 10 and np.array_equal(raw[start:end], np.arange(1, 11)):
+            accepted.append(np.arange(start, end))
+    if not accepted:
+        raise ValueError('No complete contiguous 1..10 trials were found')
+    indices = np.concatenate(accepted)
+    selected_raw = raw[indices]
+    labels, _ = labels5(selected_raw, divisions)
+    return trace[indices], labels
+
+
 def task_z(model, packed):
     z = model.transform(packed[0])
     return np.concatenate([z[i:i + 10] for i in range(5, len(z), 20)])
@@ -66,8 +87,8 @@ def main():
     xb = cebra.load_data(file=a.traceB).T.astype(np.float32)
     la_raw = cebra.load_data(file=a.labelsA)[0].ravel()
     lb_raw = cebra.load_data(file=a.labelsB)[0].ravel()
-    la, ma = labels5(la_raw, a.divisions); lb, mb = labels5(lb_raw, a.divisions)
-    xa, xb = xa[ma], xb[mb]
+    xa, la = complete_trials(xa, la_raw, a.divisions)
+    xb, lb = complete_trials(xb, lb_raw, a.divisions)
     n = min(len(xa), len(xb), len(la), len(lb)); n -= n % 10
     xa, xb, la, lb = xa[:n], xb[:n], la[:n], lb[:n]
     results = []
