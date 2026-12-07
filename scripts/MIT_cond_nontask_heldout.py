@@ -111,7 +111,7 @@ def main():
         'shuffled_null': 'independent within-window phase permutation for non-task null',
         'sessions': metadata}, indent=2))
 
-    split = {name: split_windows(windows, args.train_fraction,
+    split = {name: split_windows(indices[name], args.train_fraction,
                                  args.seed + 1000 + i)
              for i, name in enumerate(indices)}
     kwargs = config_for(args.rat)
