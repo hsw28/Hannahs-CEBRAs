@@ -25,7 +25,9 @@ case "$RAT" in
     *) RAT_FOLDER="$RAT" ;;
 esac
 DATA_DIR="$DATA_ROOT/rat${RAT_FOLDER}/cebra_variables"
-OUTPUT_DIR="$DATA_DIR/nontask_heldout_MIT_preemptable"
+# Keep the corrected ordered-label run separate from the earlier shuffled-label
+# output so checkpoint/resume cannot mix incompatible analyses.
+OUTPUT_DIR="$DATA_DIR/nontask_heldout_MIT_ordered50"
 
 for session in An B1; do
     for f in "trace${session}.mat" "eyeblink${session}.mat"; do

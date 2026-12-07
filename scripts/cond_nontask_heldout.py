@@ -2,10 +2,10 @@
 """Held-out task/non-task conditioning control.
 
 Uses the restored conditioning hyperparameters and ordinal float labels. Each
-condition is split by complete 10-frame windows: CEBRA is fit on the first
-windows and all consistency/decoding results are computed on later windows.
-The non-task shuffled null independently permutes the five phase labels within
-each non-task window in both train and test partitions.
+condition is split by complete 10-frame windows into randomized 50/50 train and
+held-out partitions. The primary non-task condition uses the ordered phase
+template; a separate shuffled null independently permutes the five phase labels
+within each non-task window in both partitions.
 """
 import argparse
 import csv
@@ -20,7 +20,8 @@ from sklearn.neighbors import KNeighborsClassifier
 from cond_nontask_consistency import config_for, read_session, sample_windows
 
 
-NAMES = ['task_An', 'nontask_An', 'task_B1', 'nontask_B1']
+NAMES = ['task_An', 'nontask_An', 'nontask_shuffled_An',
+         'task_B1', 'nontask_B1', 'nontask_shuffled_B1']
 TEMPLATE = np.repeat(np.arange(1., 6.), 2)
 
 
@@ -98,7 +99,8 @@ def main():
         'rat': args.rat, 'repeats': args.repeats, 'seed': args.seed,
         'train_fraction': args.train_fraction,
         'labels': 'ordinal float 1.0..5.0; two frames per phase',
-        'split': 'complete windows, chronological train/held-out split',
+        'split': 'complete windows, randomized 50/50 train/held-out split',
+        'ordered_non_task': 'same ordinal float template as task windows',
         'shuffled_null': 'independent within-window phase permutation for non-task',
         'sessions': metadata}, indent=2))
 
@@ -113,12 +115,14 @@ def main():
         rng = np.random.RandomState(args.seed + 10000 + run)
         fitted = {}
         for name in NAMES:
-            session = 'An' if name.endswith('An') else 'B1'
+            session = 'An' if '_An' in name else 'B1'
+            base_name = ('nontask_An' if name.endswith('shuffled_An') else
+                         ('nontask_B1' if name.endswith('shuffled_B1') else name))
             x = sessions[session][0]
-            train_windows, test_windows = split[name]
+            train_windows, test_windows = split[base_name]
             train_y = np.tile(TEMPLATE, len(train_windows))
             test_y = np.tile(TEMPLATE, len(test_windows))
-            if name.startswith('nontask'):
+            if 'shuffled' in name:
                 train_y = shuffled_labels(len(train_windows), rng)
                 test_y = shuffled_labels(len(test_windows), rng)
             fitted[name] = fit_condition(x, train_windows, test_windows,

@@ -24,7 +24,9 @@ case "$RAT" in
     *) echo "Unsupported RAT=$RAT; use 0222, 0307, 0313, 0314, or 0816" >&2; exit 2 ;;
 esac
 DATA_DIR="$DATA_ROOT/rat${RAT_FOLDER}/cebra_variables"
-OUTPUT_DIR="$DATA_DIR/nontask_heldout_MIT_preemptable"
+# Resume only the corrected ordered-label run; do not mix with the old
+# shuffled-label checkpoint in nontask_heldout_MIT_preemptable.
+OUTPUT_DIR="$DATA_DIR/nontask_heldout_MIT_ordered50"
 
 for session in An B1; do
     for f in "trace${session}.mat" "eyeblink${session}.mat"; do

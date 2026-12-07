@@ -18,18 +18,20 @@ from sklearn.neighbors import KNeighborsClassifier
 from cond_nontask_consistency import config_for, read_session, sample_windows
 
 
-NAMES = ['task_An', 'nontask_An', 'task_B1', 'nontask_B1']
+NAMES = ['task_An', 'nontask_An', 'nontask_shuffled_An',
+         'task_B1', 'nontask_B1', 'nontask_shuffled_B1']
 TEMPLATE = np.repeat(np.arange(1., 6.), 2)
 FIELDS = ['run', 'source', 'target', 'direction', 'heldout_consistency',
           'heldout_decoding', 'heldout_samples']
 
 
-def split_windows(indices, fraction=.75):
+def split_windows(indices, fraction=.5, seed=0):
     n = len(indices)
     cut = int(n * fraction)
     if cut < 1 or cut >= n:
         raise ValueError('Need at least one training and one held-out window')
-    return indices[:cut], indices[cut:]
+    order = np.random.RandomState(seed).permutation(n)
+    return indices[order[:cut]], indices[order[cut:]]
 
 
 def shuffled_labels(n_windows, rng):
@@ -74,7 +76,7 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--repeats', type=int, default=5)
     p.add_argument('--seed', type=int, default=42)
-    p.add_argument('--train-fraction', type=float, default=.75)
+    p.add_argument('--train-fraction', type=float, default=.5)
     args = p.parse_args()
     if args.repeats < 1 or not 0 < args.train_fraction < 1:
         p.error('Invalid repeats or train fraction')
@@ -104,12 +106,14 @@ def main():
         'rat': args.rat, 'repeats': args.repeats, 'seed': args.seed,
         'train_fraction': args.train_fraction,
         'labels': 'ordinal float 1.0..5.0; two frames per phase',
-        'split': 'complete windows, chronological train/held-out split',
-        'shuffled_null': 'independent within-window phase permutation for non-task',
+        'split': 'complete windows, randomized 50/50 train/held-out split',
+        'ordered_non_task': 'same ordinal float template as task windows',
+        'shuffled_null': 'independent within-window phase permutation for non-task null',
         'sessions': metadata}, indent=2))
 
-    split = {name: split_windows(windows, args.train_fraction)
-             for name, windows in indices.items()}
+    split = {name: split_windows(windows, args.train_fraction,
+                                 args.seed + 1000 + i)
+             for i, name in enumerate(indices)}
     kwargs = config_for(args.rat)
     write_header = not checkpoint.exists() or checkpoint.stat().st_size == 0
     with checkpoint.open('a', newline='', buffering=1) as f:
@@ -122,12 +126,14 @@ def main():
             rng = np.random.RandomState(args.seed + 10000 + run)
             fitted = {}
             for name in NAMES:
-                session = 'An' if name.endswith('An') else 'B1'
+                session = 'An' if '_An' in name else 'B1'
+                base_name = 'nontask_An' if name.endswith('shuffled_An') else \
+                            ('nontask_B1' if name.endswith('shuffled_B1') else name)
                 x = sessions[session][0]
-                train_windows, test_windows = split[name]
+                train_windows, test_windows = split[base_name]
                 train_y = np.tile(TEMPLATE, len(train_windows))
                 test_y = np.tile(TEMPLATE, len(test_windows))
-                if name.startswith('nontask'):
+                if 'shuffled' in name:
                     train_y = shuffled_labels(len(train_windows), rng)
                     test_y = shuffled_labels(len(test_windows), rng)
                 fitted[name] = fit_condition(
