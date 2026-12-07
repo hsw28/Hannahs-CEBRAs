@@ -11,6 +11,8 @@
 #SBATCH --requeue
 #SBATCH --array=0-2%3
 #SBATCH --output=MIT-nt-pre-%A_%a.out
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=hsw@northwestern.edu
 
 set -euo pipefail
 REPO_DIR="$HOME/Programming/Hannahs-CEBRAs"

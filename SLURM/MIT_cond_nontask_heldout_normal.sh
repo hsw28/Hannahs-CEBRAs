@@ -12,6 +12,8 @@
 #SBATCH --time=06:00:00
 #SBATCH --array=0-9%1
 #SBATCH --output=MIT-nt-normal-%A_%a.out
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=hsw@northwestern.edu
 
 set -euo pipefail
 REPO_DIR="$HOME/Programming/Hannahs-CEBRAs"
