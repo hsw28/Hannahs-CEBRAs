@@ -40,15 +40,17 @@ def complete_trials(trace, labels):
     return trace[idx], labels[idx]
 
 
-def split_trials(trace, labels, divisions, fraction=.75):
+def split_trials(trace, labels, divisions, fraction=.5, seed=0):
     x, y = complete_trials(trace, labels)
     y = bin_labels(y, divisions)
     n = len(y) // 10; cut = int(n * fraction)
     if cut < 1 or cut >= n:
         raise ValueError('Need at least one training and one held-out trial')
     x = x.reshape(n, 10, -1); y = y.reshape(n, 10)
-    return (x[:cut].reshape(-1, x.shape[-1]), y[:cut].reshape(-1)), \
-           (x[cut:].reshape(-1, x.shape[-1]), y[cut:].reshape(-1))
+    order = np.random.RandomState(seed).permutation(n)
+    train_idx, test_idx = order[:cut], order[cut:]
+    return (x[train_idx].reshape(-1, x.shape[-1]), y[train_idx].reshape(-1)), \
+           (x[test_idx].reshape(-1, x.shape[-1]), y[test_idx].reshape(-1))
 
 
 def model_kwargs(parameters, dimension):
@@ -76,13 +78,14 @@ def fit_one(x_train, y_train, x_test, kwargs, seed, shuffle_neural=False):
 
 
 def main(traceA1, traceAn, traceB1, traceB2, labelsA1, labelsAn, labelsB1, labelsB2,
-         iterations, parameters, parameter_set_name, divisions, output_dir='.'):
+         iterations, parameters, parameter_set_name, divisions, output_dir='.', train_fraction=.5):
     traces = [np.asarray(traceA1).T, np.asarray(traceAn).T,
               np.asarray(traceB1).T, np.asarray(traceB2).T]
     raw_labels = [labelsA1, labelsAn, labelsB1, labelsB2]
     sessions = []
-    for trace, raw in zip(traces, raw_labels):
-        train, test = split_trials(trace, raw, divisions)
+    for session_index, (trace, raw) in enumerate(zip(traces, raw_labels)):
+        train, test = split_trials(trace, raw, divisions, train_fraction,
+                                   seed=1000 + session_index)
         sessions.append((train, test))
     output = Path(output_dir); output.mkdir(parents=True, exist_ok=True)
     rows = []

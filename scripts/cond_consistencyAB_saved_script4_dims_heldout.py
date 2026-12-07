@@ -25,10 +25,11 @@ p.add_argument('pretrial_y_or_n', type=int)
 p.add_argument('--iterations', type=int, default=20)
 p.add_argument('--parameter_set_name', choices=PARAMETERS, default='set0222')
 p.add_argument('--output-dir', default='.')
+p.add_argument('--train-fraction', type=float, default=.5)
 a = p.parse_args()
 
 traces = [cebra.load_data(file=getattr(a, n)) for n in ['traceA1', 'traceAn', 'traceB1', 'traceB2']]
 labels = [cebra.load_data(file=getattr(a, n))[0, :].flatten()
           for n in ['trainingA1', 'trainingAn', 'trainingB1', 'trainingB2']]
 main(*traces, *labels, a.iterations, PARAMETERS[a.parameter_set_name],
-     a.parameter_set_name, a.how_many_divisions, a.output_dir)
+     a.parameter_set_name, a.how_many_divisions, a.output_dir, a.train_fraction)

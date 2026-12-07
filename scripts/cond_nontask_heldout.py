@@ -24,12 +24,13 @@ NAMES = ['task_An', 'nontask_An', 'task_B1', 'nontask_B1']
 TEMPLATE = np.repeat(np.arange(1., 6.), 2)
 
 
-def split_windows(indices, fraction=.75):
+def split_windows(indices, fraction=.5, seed=0):
     n = len(indices)
     cut = int(n * fraction)
     if cut < 1 or cut >= n:
         raise ValueError('Need at least one training and one held-out window')
-    return indices[:cut], indices[cut:]
+    order = np.random.RandomState(seed).permutation(n)
+    return indices[order[:cut]], indices[order[cut:]]
 
 
 def shuffled_labels(n_windows, rng):
@@ -75,7 +76,7 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--repeats', type=int, default=5)
     p.add_argument('--seed', type=int, default=42)
-    p.add_argument('--train-fraction', type=float, default=.75)
+    p.add_argument('--train-fraction', type=float, default=.5)
     p.add_argument('--smoke-test', action='store_true')
     args = p.parse_args()
     if args.repeats < 1 or not 0 < args.train_fraction < 1:
@@ -103,7 +104,8 @@ def main():
 
     split = {}
     for name, windows in indices.items():
-        split[name] = split_windows(windows, args.train_fraction)
+        split[name] = split_windows(windows, args.train_fraction,
+                                    args.seed + 1000 + list(indices).index(name))
 
     kwargs = config_for(args.rat, args.smoke_test)
     rows = []
