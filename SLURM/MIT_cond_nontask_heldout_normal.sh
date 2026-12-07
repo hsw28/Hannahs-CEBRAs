@@ -1,17 +1,16 @@
 #!/bin/bash
-# Six-hour serial segments on mit_normal_gpu. Submit this array once per rat.
-# Completed repeats are checkpointed and skipped in later array segments.
+# One six-hour continuation segment on mit_normal_gpu per submission.
+# It resumes from the preemptable run's checkpoint/output directory.
 # Examples from the repo root:
-#   sbatch --export=ALL,RAT=0222 SLURM/MIT_cond_nontask_heldout_normal.sh
-#   sbatch --export=ALL,RAT=0307 SLURM/MIT_cond_nontask_heldout_normal.sh
+#   sbatch --export=ALL,RAT=0314 SLURM/MIT_cond_nontask_heldout_normal.sh
+#   sbatch --export=ALL,RAT=0816 SLURM/MIT_cond_nontask_heldout_normal.sh
 #SBATCH --job-name=MIT-nt-normal
 #SBATCH --partition=mit_normal_gpu
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
 #SBATCH --time=06:00:00
-#SBATCH --array=0-9%1
-#SBATCH --output=MIT-nt-normal-%A_%a.out
+#SBATCH --output=MIT-nt-normal-%j.out
 #SBATCH --mail-type=END,FAIL
 #SBATCH --mail-user=hsw@northwestern.edu
 
@@ -25,7 +24,7 @@ case "$RAT" in
     *) echo "Unsupported RAT=$RAT; use 0222, 0307, 0313, 0314, or 0816" >&2; exit 2 ;;
 esac
 DATA_DIR="$DATA_ROOT/rat${RAT_FOLDER}/cebra_variables"
-OUTPUT_DIR="$DATA_DIR/nontask_heldout_MIT_normal"
+OUTPUT_DIR="$DATA_DIR/nontask_heldout_MIT_preemptable"
 
 for session in An B1; do
     for f in "trace${session}.mat" "eyeblink${session}.mat"; do
@@ -47,7 +46,7 @@ export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 export MKL_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 export OPENBLAS_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 
-echo "Job: ${SLURM_JOB_ID}_${SLURM_ARRAY_TASK_ID}; rat=$RAT; data=$DATA_DIR; started=$(date)"
+echo "Job: ${SLURM_JOB_ID}; rat=$RAT; data=$DATA_DIR; resume_output=$OUTPUT_DIR; started=$(date)"
 srun python -u "$REPO_DIR/scripts/MIT_cond_nontask_heldout.py" \
     --rat "$RAT" --data-dir "$DATA_DIR" --output "$OUTPUT_DIR" \
     --repeats "${REPEATS:-5}"
