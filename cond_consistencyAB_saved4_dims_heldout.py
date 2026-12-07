@@ -89,6 +89,8 @@ def main(traceA1, traceAn, traceB1, traceB2, labelsA1, labelsAn, labelsB1, label
         sessions.append((train, test))
     output = Path(output_dir); output.mkdir(parents=True, exist_ok=True)
     rows = []
+    embedding_dir = output / 'heldout_embeddings'
+    embedding_dir.mkdir(parents=True, exist_ok=True)
     for dimension in OUTPUT_DIMENSIONS:
         for run in range(iterations):
             real = []; shuffled = []
@@ -101,6 +103,18 @@ def main(traceA1, traceAn, traceB1, traceB2, labelsA1, labelsAn, labelsB1, label
                 shuffled.append(fit_one(x_train, y_train, x_test, kwargs,
                                         20000 * dimension + 100 * run + session_index,
                                         shuffle_neural=True))
+            # Preserve held-out latent coordinates and labels for Fig. 3c/3d.
+            for control, fits in [('real', real), ('shuffled', shuffled)]:
+                for session_index, fit in enumerate(fits):
+                    np.savez_compressed(
+                        embedding_dir / ('dim%d_run%03d_%s_session%d.npz' %
+                                         (dimension, run, control, session_index)),
+                        embedding=fit[0],
+                        labels=sessions[session_index][1][1].astype(np.float64),
+                        dimension=dimension, run=run, control=control,
+                        session_index=session_index,
+                        train_trials=len(sessions[session_index][0][0]) // 10,
+                        heldout_trials=len(sessions[session_index][1][0]) // 10)
             # Match the historical pipeline's top-5%-by-training-loss
             # selection; with the usual 20 repeats this selects the winner.
             if run == 0:
