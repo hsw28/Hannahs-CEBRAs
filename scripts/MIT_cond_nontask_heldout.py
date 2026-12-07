@@ -154,11 +154,13 @@ def main():
                 for target in NAMES:
                     if source == target:
                         continue
+                    target_base = ('nontask_An' if target.endswith('shuffled_An') else
+                                   ('nontask_B1' if target.endswith('shuffled_B1') else target))
                     value = decode(fitted[source][0], fitted[source][2],
                                    fitted[target][1], fitted[target][3])
                     run_rows.append(dict(run=run, source=source, target=target,
                                          direction='decoder', heldout_decoding=value,
-                                         heldout_samples=len(split[target][1]) * 10))
+                                         heldout_samples=len(split[target_base][1]) * 10))
             for row in run_rows:
                 writer.writerow(row)
             f.flush(); os.fsync(f.fileno())

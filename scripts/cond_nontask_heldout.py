@@ -143,11 +143,13 @@ def main():
             for target in NAMES:
                 if source == target:
                     continue
+                target_base = ('nontask_An' if target.endswith('shuffled_An') else
+                               ('nontask_B1' if target.endswith('shuffled_B1') else target))
                 score = decode(fitted[source][0], fitted[source][2],
                                fitted[target][1], fitted[target][3])
                 rows.append(dict(run=run, source=source, target=target,
                                  direction='decoder', heldout_decoding=score,
-                                 heldout_samples=len(split[target][1]) * 10))
+                                 heldout_samples=len(split[target_base][1]) * 10))
         print('completed repeat', run + 1, '/', args.repeats, flush=True)
 
     pd.DataFrame(rows).to_csv(args.output / 'heldout_task_nontask_results.csv', index=False)
