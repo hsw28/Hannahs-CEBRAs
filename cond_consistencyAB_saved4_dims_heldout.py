@@ -91,6 +91,8 @@ def main(traceA1, traceAn, traceB1, traceB2, labelsA1, labelsAn, labelsB1, label
     rows = []
     embedding_dir = output / 'heldout_embeddings'
     embedding_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint_dir = output / 'checkpoints'
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
     for dimension in OUTPUT_DIMENSIONS:
         for run in range(iterations):
             real = []; shuffled = []
@@ -98,11 +100,28 @@ def main(traceA1, traceAn, traceB1, traceB2, labelsA1, labelsAn, labelsB1, label
                 x_train, y_train = train
                 x_test, _ = test
                 kwargs = model_kwargs(parameters, dimension)
-                real.append(fit_one(x_train, y_train, x_test, kwargs,
-                                    10000 * dimension + 100 * run + session_index))
-                shuffled.append(fit_one(x_train, y_train, x_test, kwargs,
-                                        20000 * dimension + 100 * run + session_index,
-                                        shuffle_neural=True))
+                fits = []
+                for control, seed, shuffle in (
+                        ('real', 10000 * dimension + 100 * run + session_index, False),
+                        ('shuffled', 20000 * dimension + 100 * run + session_index, True)):
+                    checkpoint = checkpoint_dir / (
+                        'dim%d_run%03d_%s_session%d.npz' %
+                        (dimension, run, control, session_index))
+                    if checkpoint.exists():
+                        with np.load(checkpoint) as saved:
+                            fit = (saved['embedding'], float(saved['loss']))
+                        print('Resuming checkpoint:', checkpoint, flush=True)
+                    else:
+                        fit = fit_one(x_train, y_train, x_test, kwargs, seed,
+                                      shuffle_neural=shuffle)
+                        tmp = checkpoint.with_suffix('.tmp.npz')
+                        np.savez_compressed(tmp, embedding=fit[0], loss=fit[1],
+                                            dimension=dimension, run=run,
+                                            control=control, session_index=session_index)
+                        tmp.replace(checkpoint)
+                    fits.append(fit)
+                real.append(fits[0])
+                shuffled.append(fits[1])
             # Preserve held-out latent coordinates and labels for Fig. 3c/3d.
             for control, fits in [('real', real), ('shuffled', shuffled)]:
                 for session_index, fit in enumerate(fits):
