@@ -4,12 +4,11 @@
 # Note: the Python analysis currently writes results only after all repeats finish.
 # If a preemptable job is interrupted, requeueing restarts that rat from the beginning.
 #SBATCH --job-name=MIT-ext-held
-#SBATCH --partition=mit_preemptable
+#SBATCH --partition=mit_normal_gpu
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-#SBATCH --time=47:00:00
-#SBATCH --requeue
+#SBATCH --time=06:00:00
 #SBATCH --array=0-2%3
 #SBATCH --output=MIT-ext-held-%A_%a.out
 #SBATCH --mail-type=END,FAIL
