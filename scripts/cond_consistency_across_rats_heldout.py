@@ -44,6 +44,16 @@ def load_session(data_dir, session, divisions):
         raise ValueError(f'{session}: trace/label length mismatch: {len(x)} vs {len(raw)}')
     keep = raw > 0
     x, raw = x[keep].astype('float32'), raw[keep]
+    # Some recordings begin a few milliseconds late, leaving an incomplete
+    # trial prefix (for example, the first observed label is 2). Drop samples
+    # from that prefix in both arrays, matching the alignment used by the
+    # legacy consistency scripts, then require the retained data to be whole
+    # repeating 1..10 trials.
+    first_trial = np.flatnonzero(raw == 1)
+    if not len(first_trial):
+        raise ValueError(f'{session}: no trial start (label 1) found')
+    start = int(first_trial[0])
+    x, raw = x[start:], raw[start:]
     if len(raw) % 10 or not np.array_equal(raw, np.tile(np.arange(1, 11), len(raw) // 10)):
         raise ValueError(f'{session}: expected complete repeating 1..10 trials')
     y = bin_labels(raw, divisions)
@@ -151,7 +161,6 @@ def main(args):
             embeddingAnA_runs=np.asarray(all_embeddings['An']),
             embeddingAnB_runs=np.asarray(all_embeddings['An']),
             labelsA=all_labels['An'], labelsB=all_labels['B1'],
-            labelsAn=all_labels['An'],
             trial_idsA=all_trials['An'], trial_idsB=all_trials['B1'],
             trial_idsAn=all_trials['An'],
             bins=np.arange(1, args.divisions + 1, dtype=float))
