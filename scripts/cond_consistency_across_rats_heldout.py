@@ -162,7 +162,6 @@ def main(args):
             embeddingAnB_runs=np.asarray(all_embeddings['An']),
             labelsA=all_labels['An'], labelsB=all_labels['B1'],
             trial_idsA=all_trials['An'], trial_idsB=all_trials['B1'],
-            trial_idsAn=all_trials['An'],
             bins=np.arange(1, args.divisions + 1, dtype=float))
 
         # All held-out embeddings are same-length trial-aligned samples. Save
