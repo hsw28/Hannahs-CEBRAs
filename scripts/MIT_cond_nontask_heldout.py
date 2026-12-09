@@ -74,7 +74,7 @@ def main():
     p.add_argument('--rat', required=True, choices=['0222', '0307', '0313', '0314', '0816'])
     p.add_argument('--data-dir', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--repeats', type=int, default=5)
+    p.add_argument('--repeats', type=int, default=20)
     p.add_argument('--seed', type=int, default=42)
     p.add_argument('--train-fraction', type=float, default=.5)
     args = p.parse_args()
@@ -168,6 +168,12 @@ def main():
             print('Checkpointed repeat', run + 1, '/', args.repeats, flush=True)
 
     frame = pd.DataFrame(rows)
+    # DictWriter leaves metric fields blank when a row is for the other
+    # direction (decoder rows have no consistency score, and vice versa).
+    # CSV reloads those blanks as empty strings, which newer pandas versions
+    # will not ignore when computing group means unless the columns are numeric.
+    for column in ('run', 'heldout_consistency', 'heldout_decoding', 'heldout_samples'):
+        frame[column] = pd.to_numeric(frame[column], errors='coerce')
     frame.to_csv(final_csv, index=False)
     summary = frame.groupby(['source', 'target', 'direction'], dropna=False).agg(
         mean=('heldout_consistency', 'mean'),

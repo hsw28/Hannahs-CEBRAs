@@ -75,7 +75,7 @@ def main():
     p.add_argument('--rat', required=True, choices=['0222', '0307', '0313', '0314', '0816'])
     p.add_argument('--data-dir', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--repeats', type=int, default=5)
+    p.add_argument('--repeats', type=int, default=20)
     p.add_argument('--seed', type=int, default=42)
     p.add_argument('--train-fraction', type=float, default=.5)
     p.add_argument('--smoke-test', action='store_true')

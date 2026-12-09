@@ -51,5 +51,5 @@ export OPENBLAS_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 echo "Job: ${SLURM_JOB_ID}; rat=$RAT; data=$DATA_DIR; resume_output=$OUTPUT_DIR; started=$(date)"
 srun python -u "$REPO_DIR/scripts/MIT_cond_nontask_heldout.py" \
     --rat "$RAT" --data-dir "$DATA_DIR" --output "$OUTPUT_DIR" \
-    --repeats "${REPEATS:-5}"
+    --repeats "${REPEATS:-20}"
 echo "Finished: $(date)"
