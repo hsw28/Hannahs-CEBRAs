@@ -170,13 +170,13 @@ def main(args):
         matrix_rows = []
         from cebra.integrations.sklearn.metrics import consistency_score
         for run in range(args.iterations):
+            # Match the historical Figure 4 procedure: truncate every
+            # embedding to the shortest sample sequence and compare using the
+            # between-runs metric without task labels.
             emb = [all_embeddings[s][run] for s in SESSIONS]
-            # These embeddings come from different rat/session datasets, not
-            # repeated fits of one dataset; use the dataset comparison mode.
-            scores, pairs, _ = consistency_score(
-                embeddings=emb,
-                labels=[all_labels[s] for s in SESSIONS],
-                between='datasets')
+            n = min(len(z) for z in emb)
+            emb = [z[:n] for z in emb]
+            scores, pairs, _ = consistency_score(embeddings=emb, between='runs')
             for score, pair in zip(scores, pairs):
                 matrix_rows.append({'run': run, 'dimension': dim,
                                     'source': names[int(pair[0])],
