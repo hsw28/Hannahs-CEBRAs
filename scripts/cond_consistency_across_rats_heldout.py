@@ -164,24 +164,29 @@ def main(args):
             trial_idsA=all_trials['An'], trial_idsB=all_trials['B1'],
             bins=np.arange(1, args.divisions + 1, dtype=float))
 
-        # All held-out embeddings are same-length trial-aligned samples. Save
-        # the consistency matrix and a long-form table for Fig. 4a/b/c.
-        names = [f'{s}_{args.rat}' for s in SESSIONS]
+        # Match the original Figure 4 pipeline: pool every independently
+        # trained session/run embedding and score every between-run pair.
+        # The run number is retained in the source/target names for auditing.
+        pooled_embeddings = []
+        names = []
+        for run in range(args.iterations):
+            for s in SESSIONS:
+                pooled_embeddings.append(all_embeddings[s][run])
+                names.append(f'{s}_{args.rat}_run{run:03d}')
+        n = min(len(z) for z in pooled_embeddings)
+        pooled_embeddings = [z[:n] for z in pooled_embeddings]
+
+        # All held-out embeddings are trial-aligned samples. Save the
+        # consistency matrix and long-form table for Fig. 4a/b/c.
         matrix_rows = []
         from cebra.integrations.sklearn.metrics import consistency_score
-        for run in range(args.iterations):
-            # Match the historical Figure 4 procedure: truncate every
-            # embedding to the shortest sample sequence and compare using the
-            # between-runs metric without task labels.
-            emb = [all_embeddings[s][run] for s in SESSIONS]
-            n = min(len(z) for z in emb)
-            emb = [z[:n] for z in emb]
-            scores, pairs, _ = consistency_score(embeddings=emb, between='runs')
-            for score, pair in zip(scores, pairs):
-                matrix_rows.append({'run': run, 'dimension': dim,
-                                    'source': names[int(pair[0])],
-                                    'target': names[int(pair[1])],
-                                    'consistency': float(score)})
+        scores, pairs, _ = consistency_score(embeddings=pooled_embeddings,
+                                             between='runs')
+        for score, pair in zip(scores, pairs):
+            matrix_rows.append({'dimension': dim,
+                                'source': names[int(pair[0])],
+                                'target': names[int(pair[1])],
+                                'consistency': float(score)})
         pd.DataFrame(matrix_rows).to_csv(out / f'consistency_dim{dim}_runs.csv', index=False)
         print(f'Completed rat {args.rat}, CSUS{args.divisions}, dimension {dim}', flush=True)
 
