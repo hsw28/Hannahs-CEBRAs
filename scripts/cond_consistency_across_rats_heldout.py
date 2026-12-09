@@ -171,7 +171,9 @@ def main(args):
         from cebra.integrations.sklearn.metrics import consistency_score
         for run in range(args.iterations):
             emb = [all_embeddings[s][run] for s in SESSIONS]
-            scores, pairs, _ = consistency_score(embeddings=emb, between='runs')
+            # These embeddings come from different rat/session datasets, not
+            # repeated fits of one dataset; use the dataset comparison mode.
+            scores, pairs, _ = consistency_score(embeddings=emb, between='datasets')
             for score, pair in zip(scores, pairs):
                 matrix_rows.append({'run': run, 'dimension': dim,
                                     'source': names[int(pair[0])],
