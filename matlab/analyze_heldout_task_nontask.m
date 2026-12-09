@@ -3,8 +3,6 @@
 % averages the two consistency directions, performs paired tests across rats,
 % and displays (without saving) a paired comparison figure.
 
-clear; clc;
-
 %% Configuration
 dataRoot = '/Users/Hannah/Programming/data_eyeblink';
 rats = {'0222','0307','0313','0816','314'};
@@ -17,8 +15,7 @@ summaryName = 'heldout_task_nontask_summary.csv';
 %% Import and extract bidirectional values
 taskConsistency = nan(numel(rats),1);
 nonTaskConsistency = nan(numel(rats),1);
-taskDecoding = nan(numel(rats),1);
-nonTaskDecoding = nan(numel(rats),1);
+taskToNonTaskConsistency = nan(numel(rats),1);
 
 for i = 1:numel(rats)
     csvPath = fullfile(dataRoot, ['rat' ratFolders{i}], 'cebra_variables', ...
@@ -31,18 +28,15 @@ for i = 1:numel(rats)
 
     taskConsistency(i) = bidirectionalMean(T, 'task_An', 'task_B1', 'mean');
     nonTaskConsistency(i) = bidirectionalMean(T, 'nontask_An', 'nontask_B1', 'mean');
+    taskToNonTaskConsistency(i) = mean([
+        bidirectionalMean(T, 'task_An', 'nontask_B1', 'mean'), ...
+        bidirectionalMean(T, 'nontask_An', 'task_B1', 'mean')]);
 
-    % Secondary measure: held-out decoder accuracy, averaged across directions.
-    taskDecoding(i) = bidirectionalMean(T, 'task_An', 'task_B1', ...
-        'decoding_mean', 'decoder');
-    nonTaskDecoding(i) = bidirectionalMean(T, 'nontask_An', 'nontask_B1', ...
-        'decoding_mean', 'decoder');
 end
 
 results = table(string(rats(:)), taskConsistency, nonTaskConsistency, ...
-    taskDecoding, nonTaskDecoding, ...
-    'VariableNames', {'Rat','TaskConsistency','NonTaskConsistency', ...
-    'TaskDecoding','NonTaskDecoding'});
+    taskToNonTaskConsistency, 'VariableNames', ...
+    {'Rat','TaskConsistency','NonTaskConsistency','TaskToNonTaskConsistency'});
 disp(results);
 
 %% Primary paired statistical test: consistency across rats
@@ -62,35 +56,25 @@ fprintf('95%% CI for mean difference: [%.4f, %.4f]\n', ...
 fprintf('Cohen''s dz = %.4f; exact paired sign permutation p = %.6g\n', ...
     dzConsistency, pExactConsistency);
 
-%% Secondary paired statistical test: decoding
-decodingDifference = taskDecoding - nonTaskDecoding;
-[~, pDecoding, ciDecoding, statsDecoding] = ...
-    ttest(taskDecoding, nonTaskDecoding);
-fprintf('\nSECONDARY: held-out decoding accuracy\n');
-fprintf('Task mean = %.4f; ordered non-task mean = %.4f\n', ...
-    mean(taskDecoding), mean(nonTaskDecoding));
-fprintf('Paired t-test: t(%d) = %.4f, p = %.6g\n', ...
-    statsDecoding.df, statsDecoding.tstat, pDecoding);
-fprintf('95%% CI for mean difference: [%.4f, %.4f]\n', ...
-    ciDecoding(1), ciDecoding(2));
+%% Cross-condition specificity control
+[~, pTaskVsCross, ciTaskVsCross, statsTaskVsCross] = ...
+    ttest(taskConsistency, taskToNonTaskConsistency);
+[~, pNonTaskVsCross, ciNonTaskVsCross, statsNonTaskVsCross] = ...
+    ttest(nonTaskConsistency, taskToNonTaskConsistency);
+fprintf('\nCROSS-CONDITION CONTROL: task versus non-task embeddings\n');
+fprintf('Task-to-non-task mean = %.4f\n', mean(taskToNonTaskConsistency));
+fprintf('Task-task versus task-non-task: t(%d) = %.4f, p = %.6g; CI = [%.4f, %.4f]\n', ...
+    statsTaskVsCross.df, statsTaskVsCross.tstat, pTaskVsCross, ...
+    ciTaskVsCross(1), ciTaskVsCross(2));
+fprintf('Non-task-non-task versus task-non-task: t(%d) = %.4f, p = %.6g; CI = [%.4f, %.4f]\n', ...
+    statsNonTaskVsCross.df, statsNonTaskVsCross.tstat, pNonTaskVsCross, ...
+    ciNonTaskVsCross(1), ciNonTaskVsCross(2));
 
 %% Display figure; nothing is written to disk
-figure('Color','w','Name','Held-out task versus ordered non-task');
-tiledlayout(1,2,'TileSpacing','compact','Padding','compact');
-
-nexttile;
+figure('Color','w','Name','Held-out task versus ordered non-task consistency');
 plotPaired(taskConsistency, nonTaskConsistency, ...
     'Held-out consistency', [0.16 0.32 0.62], [0.75 0.35 0.12]);
 title(sprintf('Consistency (paired p = %.3g)', pConsistency));
-
-nexttile;
-plotPaired(taskDecoding, nonTaskDecoding, ...
-    'Held-out decoding accuracy', [0.16 0.32 0.62], [0.75 0.35 0.12]);
-yline(0.2,'--','5-class chance','Color',[0.35 0.35 0.35], ...
-    'LabelHorizontalAlignment','left');
-title(sprintf('Decoder (paired p = %.3g)', pDecoding));
-
-sgtitle('Task versus ordered non-task: held-out evaluation');
 
 %% Local helper functions
 function value = bidirectionalMean(T, sourceName, targetName, fieldName, directionName)

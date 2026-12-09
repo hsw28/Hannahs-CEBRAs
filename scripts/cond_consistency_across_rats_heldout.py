@@ -173,7 +173,10 @@ def main(args):
             emb = [all_embeddings[s][run] for s in SESSIONS]
             # These embeddings come from different rat/session datasets, not
             # repeated fits of one dataset; use the dataset comparison mode.
-            scores, pairs, _ = consistency_score(embeddings=emb, between='datasets')
+            scores, pairs, _ = consistency_score(
+                embeddings=emb,
+                labels=[all_labels[s] for s in SESSIONS],
+                between='datasets')
             for score, pair in zip(scores, pairs):
                 matrix_rows.append({'run': run, 'dimension': dim,
                                     'source': names[int(pair[0])],
