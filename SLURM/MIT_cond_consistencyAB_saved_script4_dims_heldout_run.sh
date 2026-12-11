@@ -2,7 +2,9 @@
 set -euo pipefail
 REPO="$HOME/Programming/Hannahs-CEBRAs"
 DATA="$HOME/Programming/data_eyeblink/rat${RAT_FOLDER}/cebra_variables"
-OUT="$DATA/consistency_heldout_MIT_CSUS${DIVISIONS}"
+# Keep the corrected randomized 50/50 results separate from older MIT runs,
+# which used a chronological 75/25 split.
+OUT="$DATA/consistency_heldout_MIT_CSUS${DIVISIONS}_random50"
 
 for f in traceA1.mat traceAn.mat traceB1.mat traceB2.mat eyeblinkA1.mat eyeblinkAn.mat eyeblinkB1.mat eyeblinkB2.mat; do
     [[ -f "$DATA/$f" ]] || { echo "Missing input: $DATA/$f" >&2; exit 1; }
