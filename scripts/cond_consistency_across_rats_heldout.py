@@ -66,11 +66,10 @@ def split_trials(x, y, fraction, seed):
     if cut < 1 or cut >= n:
         raise ValueError('Need at least one training and one held-out trial')
     order = np.random.RandomState(seed).permutation(n)
-    trial_ids = np.repeat(np.arange(n), 10)
     x3, y2 = x.reshape(n, 10, -1), y.reshape(n, 10)
     train, test = order[:cut], order[cut:]
     pack = lambda idx: (x3[idx].reshape(-1, x.shape[1]), y2[idx].reshape(-1),
-                        trial_ids[idx].reshape(-1))
+                        np.repeat(idx, 10))
     return pack(train), pack(test)
 
 
@@ -115,7 +114,7 @@ def main(args):
               for i, (s, (x, y, _)) in enumerate(sessions.items())}
     params = RAT_PARAMS[args.rat]
     metadata = {'rat': args.rat, 'divisions': args.divisions, 'dimensions': args.dimensions,
-                'iterations': args.iterations, 'train_fraction': args.train_fraction,
+                'iterations': args.iterations, 'train_fraction': args.train_fraction, 'split_seed': args.seed,
                 'split': 'complete trials, randomized train/held-out split',
                 'sessions': {s: {'available_trials': n,
                                 'train_trials': len(splits[s][0][1]) // 10,

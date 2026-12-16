@@ -7,10 +7,13 @@ function result = plot_figure3_heldout(dataRoot, geometryDimension)
 % Requires Statistics and Machine Learning Toolbox; no Python dependency.
 % NPZ arrays are extracted into a private temporary folder and read natively.
 % All imports, figure handles, per-rat values, and geometry nulls are returned.
+% The Command Window report is also returned in result.stats. To print it
+% again from an existing result without regenerating figures, use
+%   stats = report_figure3_heldout(result);
 %
-% a: 100 * saved consistency, bidirectional pairs averaged within rat, then
-%    equal-weight rat mean +/- SEM. Pale bars: shuffled-neural controls.
-% b: real bidirectional pair means across the same rats as a, for each binning.
+% a: Consistency averaged over directions and 2000 whole-trial pairings,
+%    then equal-weight rat mean +/- SEM. Pale bars: shuffled-neural controls.
+% b: real (lower triangle) and shuffled (upper triangle) pair means across rats.
 % c: CSUS5 A(n) versus B(1), five held-out bin centroids per session, at the
 %    requested latent dimension (default 5; the saved fits have 2, 5, 10).
 %    Uses ALL 20 real repeats, not the loss-selected models used in a/b.
@@ -22,8 +25,7 @@ function result = plot_figure3_heldout(dataRoot, geometryDimension)
 %    unadjusted across rats. Repeat CI describes model variability, not an
 %    independent-animal population CI. No model fitting is performed.
 %
-% Folder choice is explicit. MIT results use the *_random50 output folders
-% produced by the corrected MIT wrapper; the other rats use the standard
+% rats use the standard
 % consistency_heldout_CSUS* folders. All included results must be randomized
 % 50/50 splits of complete trials.
 % Missing files are reported, never substituted from another protocol.
@@ -35,9 +37,9 @@ if nargin < 2, geometryDimension = 5; end
 assert(ismember(geometryDimension,[2 5 10]), 'Choose geometry dimension 2, 5, or 10.');
 ratIDs = ["0222","0307","0313","0314","0816"];
 ratFolders = ["rat0222","rat0307","rat0313","rat314","rat0816"];
-prefix = ["consistency_heldout_MIT_CSUS","consistency_heldout_MIT_CSUS", ...
+prefix = ["consistency_heldout_CSUS","consistency_heldout_CSUS", ...
           "consistency_heldout_CSUS","consistency_heldout_CSUS","consistency_heldout_CSUS"];
-outputSuffix = ["_random50","_random50","","",""];
+outputSuffix = ["","","","",""];
 protocol = repmat("random50",1,5);
 divisions = [2 5]; dimensions = [2 5 10];
 sessionNames = {'A(n-1)','A(n)','B(1)','B(2)'};
@@ -46,7 +48,12 @@ colors = [0.35 0.35 0.61; 0.94 0.78 0.25; 0.81 0.30 0.34];
 % Dimensions: rat, division, latent dimension, category, control.
 values = nan(5,2,3,4,2);
 matrices = nan(4,4,5,2,3);
+shuffledMatrices = nan(size(matrices));
 folders = strings(5,2); files = strings(5,2); tables = cell(5,2);
+nTrialPairings = 2000;
+pairingStream = RandStream('mt19937ar','Seed',9872665);
+
+controls = ["real","shuffled"];
 for r = 1:5
     for b = 1:2
         folders(r,b) = fullfile(dataRoot,ratFolders(r),'cebra_variables', ...
@@ -59,28 +66,35 @@ for r = 1:5
         assert(numel(matches)==1,'Multiple result CSVs in %s; choose the intended run explicitly.',folders(r,b));
         files(r,b) = fullfile(matches.folder,matches.name);
         T = readtable(files(r,b),'TextType','string');
-        required = {'dimension','divisions','control','source','target','heldout_consistency'};
+        required = {'dimension','divisions','control','selected_runs','heldout_trials'};
         assert(all(ismember(required,T.Properties.VariableNames)), 'Unexpected CSV schema: %s',files(r,b));
         assert(all(T.divisions==divisions(b)), 'Wrong binning in %s',files(r,b));
         tables{r,b} = T;
+        trialCounts = jsondecode(char(T.heldout_trials(1)));
+        assert(numel(trialCounts)==4 && all(trialCounts>0), 'Invalid trial counts in %s',files(r,b));
+        % Match the original truncation to the shortest of the four sessions.
+        nTrials = min(trialCounts);
+        pairs = nchoosek(1:4,2);
+        pairingRows = cell(size(pairs,1),1);
+        for k = 1:size(pairs,1)
+            [~,order] = sort(rand(pairingStream,nTrials,nTrialPairings),1);
+            % Each column permutes complete ten-frame trials in the second session.
+            pairingRows{k} = reshape((1:10)' + 10*(reshape(order,1,[])-1),[],nTrialPairings);
+        end
         for d = 1:3
             for control = 1:2
-                names = ["real","shuffled"];
-                S = T(T.dimension==dimensions(d) & T.control==names(control),:);
-                M = nan(4);
-                for source = 0:3
-                    for target = 0:3
-                        if source==target, continue; end
-                        row = S(S.source==source & S.target==target,:);
-                        assert(height(row)==1,'Expected one directed score per pair in %s',files(r,b));
-                        M(source+1,target+1) = 100*row.heldout_consistency;
-                    end
-                end
-                assert(all(isfinite(M(~eye(4)))), 'Nonfinite consistency in %s',files(r,b));
-                M = (M+M')/2;
+                S = T(T.dimension==dimensions(d) & T.control==controls(control),:);
+                runs = unique(S.selected_runs);
+                assert(isscalar(runs),'Expected one selected run list per condition in %s',files(r,b));
+                M = pairedTrialMatrix(folders(r,b),dimensions(d),controls(control), ...
+                    jsondecode(char(runs)),trialCounts,pairs,pairingRows);
                 values(r,b,d,:,control) = [mean(M(triu(true(4),1))), ...
                     mean(reshape(M(1:2,3:4),[],1)), M(3,4), M(1,2)];
-                if control==1, matrices(:,:,r,b,d) = M; end
+                if control==1
+                    matrices(:,:,r,b,d) = M;
+                else
+                    shuffledMatrices(:,:,r,b,d) = M;
+                end
             end
         end
     end
@@ -89,14 +103,15 @@ end
 include = all(files~="",2);
 assert(any(include),'No rat has both CSUS2 and CSUS5 results.');
 ratCaption = strjoin("rat"+ratIDs(include),', ');
-warning('Figure3:Protocols','All included results are expected to use randomized 50/50 complete-trial splits. Verify MIT runs were rerun after the split fix.');
 result = struct;
 result.provenance = table(ratIDs',ratFolders',protocol',files(:,1),files(:,2),include, ...
     'VariableNames',{'Rat','Folder','Protocol','CSUS2CSV','CSUS5CSV','IncludedAB'});
 result.tables = tables; result.consistencyPercent = values;
 result.pairMatricesPercent = matrices;
+result.shuffledPairMatricesPercent = shuffledMatrices;
 result.dimensions = dimensions; result.categories = categoryNames;
 result.geometryDimension = geometryDimension;
+result.nTrialPairings = nTrialPairings;
 
 %% Panel a: paired real/control bars in each latent-dimension row.
 result.figureA = figure('Color','w','Name','Figure 3a — held-out consistency','Position',[80 100 1250 620]);
@@ -126,30 +141,39 @@ for b = 1:2
     ylabel(ax,'Latent dimensions'); zlabel(ax,'Consistency (%)');
     title(ax,sprintf('CSUS%d: real (solid), shuffled (pale)',divisions(b)));
 end
-title(layout,sprintf('a   Held-out consistency: mean +/- SEM, n = %d rats\n%s (randomized 50/50 complete-trial split)',sum(include),ratCaption));
+title(layout,sprintf('a   Held-out consistency averaged over trial pairings, mean +/- SEM\nn = %d rats (%s)',sum(include),ratCaption));
 
-%% Panel b: bidirectional, rat-averaged lower triangles; one row per binning.
+%% Panel b: one paired score per condition, averaged over directions and rats.
 result.figureB = figure('Color','w','Name','Figure 3b — pair consistency','Position',[130 130 1050 650]);
 layout = tiledlayout(result.figureB,2,3,'TileSpacing','compact');
 blue = [linspace(1,.08,256)' linspace(1,.20,256)' linspace(1,.42,256)'];
+lower = tril(true(4),-1);
+upper = triu(true(4),1);
+realMeans = mean(matrices(:,:,include,:,:),3);
+shuffledMeans = mean(shuffledMatrices(:,:,include,:,:),3);
+colorMax = max([realMeans(:);shuffledMeans(:)],[],'omitnan');
+if colorMax<=0, colorMax = 1; end
 for b = 1:2
     for d = 1:3
-        ax = nexttile(layout); M = mean(matrices(:,:,include,b,d),3);
-        mask = tril(true(4),-1);
-        h = imagesc(ax,M,[0 100]); h.AlphaData = mask;
+        ax = nexttile(layout);
+        M = realMeans(:,:,1,b,d);
+        S = shuffledMeans(:,:,1,b,d);
+        M(upper) = S(upper);
+        h = imagesc(ax,M,[0 colorMax]); h.AlphaData = lower | upper;
         colormap(ax,blue); axis(ax,'image');
         set(ax,'XTick',1:4,'YTick',1:4,'XTickLabel',sessionNames,'YTickLabel',sessionNames,'TickLength',[0 0]);
-        for i=2:4
-            for j=1:i-1
-                color = 'k'; if M(i,j)>55, color='w'; end
-                text(ax,j,i,sprintf('%.1f',M(i,j)),'Color',color,'HorizontalAlignment','center');
-            end
+        [rows,cols] = find(lower | upper);
+        for k = 1:numel(rows)
+            score = M(rows(k),cols(k));
+            color = 'k'; if score>0.55*colorMax, color='w'; end
+            text(ax,cols(k),rows(k),sprintf('%.1f',score),'Color',color,'HorizontalAlignment','center');
         end
         title(ax,sprintf('CSUS%d — %d latents',divisions(b),dimensions(d)));
-        cb = colorbar(ax); cb.Label.String = 'Consistency (%)';
     end
 end
-title(layout,sprintf('b   Real consistency, direction-averaged; n = %d rats (randomized 50/50 complete-trial split)',sum(include)));
+cb = colorbar(ax); cb.Layout.Tile = 'east'; cb.Label.String = 'Consistency (%)';
+cb.Ticks = linspace(0,colorMax,5);
+title(layout,sprintf('b   Pairing-averaged consistency, real (lower) and shuffled (upper), n = %d rats',sum(include)));
 
 %% Panel c: new held-out geometry, imported directly from saved NPZ files.
 % Only numeric NPY arrays are read; no Python or pickle execution.
@@ -179,6 +203,47 @@ ylim(ax,[.4 5.6]); xlim(ax,[-1 1]); box(ax,'off');
 xlabel(ax,'Geometry preservation (Spearman r)');
 title(ax,sprintf('c   Held-out A(n) vs B(1), CSUS5, %d latents\nMean and 95%% CI across 20 model repeats; unadjusted permutation p',geometryDimension));
 disp(result.provenance);
+result.stats = report_figure3_heldout(result);
+end
+
+function M = pairedTrialMatrix(folder,dimension,control,runs,trialCounts,pairs,pairingRows)
+assert(numel(runs)==4,'Expected four selected model runs in %s',folder);
+nFrames = 10*min(trialCounts);
+unit = cell(4,1);
+basis = cell(4,1);
+for s = 1:4
+    if isfolder(fullfile(folder,'fit_cache'))
+        file = fullfile(folder,'fit_cache',sprintf('dim%d_run%d_session%d_%s.npz',dimension,runs(s),s-1,control));
+    else
+        file = fullfile(folder,'heldout_embeddings',sprintf('dim%d_run%03d_%s_session%d.npz',dimension,runs(s),control,s-1));
+    end
+    X = readEmbedding(file,false);
+    assert(isequal(size(X),[10*trialCounts(s),dimension]),'Unexpected embedding shape in %s',file);
+    X = X(1:nFrames,:);
+    X = X - mean(X,1);
+    scale = vecnorm(X,2,1);
+    assert(all(isfinite(X(:))) && all(scale>0),'Invalid or constant embedding coordinate in %s',file);
+    unit{s} = X./scale;
+    basis{s} = orth(X);
+end
+
+% CEBRA fits linear regression with an intercept and averages R^2 over
+% target coordinates. After centering and scaling the targets, R^2 is the
+% squared projection onto the centered predictors' column space.
+M = nan(4);
+for k = 1:size(pairs,1)
+    a = pairs(k,1); b = pairs(k,2);
+    rows = pairingRows{k};
+    nDraws = size(rows,2);
+    permutedTarget = reshape(unit{b}(rows(:),:),nFrames,nDraws,dimension);
+    permutedTarget = permute(permutedTarget,[1 3 2]);
+    forward = pagemtimes(basis{a}',permutedTarget);
+    permutedBasis = reshape(basis{b}(rows(:),:),nFrames,nDraws,[]);
+    permutedBasis = permute(permutedBasis,[3 1 2]);
+    reverse = pagemtimes(permutedBasis,unit{a});
+    M(a,b) = 50*(sum(forward(:).^2) + sum(reverse(:).^2))/(nDraws*dimension);
+    M(b,a) = M(a,b);
+end
 end
 
 function g = geometryStats(folder,dimension,stream)
@@ -230,7 +295,7 @@ g = struct('sourceFolder',folder,'realScores',realScores,'nullMean',nullMean, ..
 end
 
 function [z,labels] = readEmbedding(file,needLabels)
-assert(isfile(file),'Missing saved fit: %s. Copy all 20 repeats before plotting c.',file);
+assert(isfile(file),'Missing saved fit: %s',file);
 scratch = tempname;
 mkdir(scratch);
 cleanup = onCleanup(@() rmdir(scratch,'s')); % Only this call's temporary copies.
