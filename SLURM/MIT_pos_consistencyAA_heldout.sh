@@ -25,7 +25,7 @@ pos="${POS_ANMINUS1:-posA1.mat}"
 [[ -f "$pos" ]] || pos=PosA1.mat
 for f in "$trace" "$pos"; do [[ -f "$f" ]] || { echo "Missing $data/$f" >&2; exit 2; }; done
 reference="${REFERENCE_AN_DIR:-$data/position_consistency_results_heldout}"
-output="${OUTPUT_DIR:-$data/position_consistency_AA_results_heldout/job_${SLURM_JOB_ID}_${animal}}"
+OUTPUT_DIR="${OUTPUT_DIR:-$data/position_consistency_AA_results_heldout/job_${SLURM_JOB_ID}_${animal}}"
 module purge
 module load miniforge
 source activate ratinabox
@@ -35,5 +35,5 @@ export MKL_NUM_THREADS="$OMP_NUM_THREADS" OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS
 POSITION_ANIMAL="$animal"
 source "$repo/SLURM/position_heldout_resume.sh"
 position_run_python "$repo/scripts/pos_consistencyAA_script_heldout.py" \
-  "$trace" "$pos" --iterations 20 --dimension 3 --device cuda --output-dir "$output" \
+  "$trace" "$pos" --iterations 20 --dimension 3 --device cuda --output-dir "$OUTPUT_DIR" \
   --reference-an "$reference" "${position_resume_args[@]}" "$@" --parameter_set_name "$animal"
