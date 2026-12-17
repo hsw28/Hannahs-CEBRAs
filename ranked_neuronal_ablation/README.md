@@ -49,7 +49,7 @@ Rat-level means average repetitions and seeds first. Curve areas are normalized 
 
 ## Five-rat submission
 
-Use one cluster for the complete run. The launcher snapshots the configuration, verifies the companion inputs, submits the ranking array, and schedules the ablation array and CPU report job with success dependencies. The fourth and fifth arguments cap concurrent GPU tasks on the primary and secondary allocations. Omit the fifth argument for a single-allocation run. With two allocations, both ranking arrays must finish before the two disjoint ablation arrays start. The CPU report waits for both ablation arrays.
+Use one cluster for the complete run. The launcher activates `ratinabox` if needed, snapshots the configuration, verifies the companion inputs, submits the ranking array, and schedules the ablation array and CPU report job with success dependencies. The fourth and fifth arguments cap concurrent GPU tasks on the primary and secondary allocations. Omit the fifth argument for a single-allocation run. With two allocations, both ranking arrays must finish before the two disjoint ablation arrays start. The CPU report waits for both ablation arrays.
 
 ```bash
 # MIT ORCD
@@ -69,7 +69,7 @@ DATA="$HOME/Programming/data_eyeblink"
 bash ranked_neuronal_ablation/submit_full.sh quest "$DATA" "$DATA/ranked_ablation_full_quest" 8 2
 ```
 
-ORCD uses `mit_normal_gpu` and defaults the second allocation to `mit_preemptable_gpu`. Set `SECONDARY_ACCOUNT` to the Slurm account name if the second allocation requires an explicit account, and use `SECONDARY_PARTITION` if it uses a different GPU partition. Quest uses `gengpu` with `p32472` and `b1227` with `b1227`, based on the existing Fig. 3 and Fig. 4 scripts. Set `PRIMARY_ACCOUNT` if your regular billing account differs. The output directory records job IDs and logs. Once prior jobs have ended, use the same launcher and output path to retry a failed run and reuse completed checkpoints. If `tebc_paper_data3.mat` or a required per-rat export is missing on the chosen cluster, the launcher exits before submitting the arrays.
+ORCD uses `mit_normal_gpu` and defaults the second allocation to `mit_preemptable_gpu`. Set `SECONDARY_ACCOUNT` to the Slurm account name if the second allocation requires an explicit account, and use `SECONDARY_PARTITION` if it uses a different GPU partition. Quest uses `gengpu` with `p32472` and `b1227` with `b1227`, based on the existing Fig. 3 and Fig. 4 scripts. Set `PRIMARY_ACCOUNT` if your regular billing account differs. The feature preflight reads MATLAB v7.3 companion data with `h5py`. If it is missing from the cluster environment, install it with `conda install -n ratinabox --freeze-installed h5py`. The output directory records job IDs and logs. Once prior jobs have ended, use the same launcher and output path to retry a failed run and reuse completed checkpoints. If `tebc_paper_data3.mat` or a required per-rat export is missing on the chosen cluster, the launcher exits before submitting the arrays.
 
 ## Compute scale
 

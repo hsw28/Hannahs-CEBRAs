@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run from the repository root with the cluster's ratinabox environment active.
+# Run from the repository root on the selected cluster.
 set -euo pipefail
 cluster=${1:?Specify orcd or quest}
 data=${2:?Specify the absolute data_eyeblink directory}
@@ -33,6 +33,32 @@ if [[ "$cluster" == orcd && -n "${PRIMARY_ACCOUNT:-}" ]]; then
 fi
 if [[ "$cluster" == orcd && -n "${SECONDARY_ACCOUNT:-}" ]]; then
     secondary+=(--account="$SECONDARY_ACCOUNT")
+fi
+if [[ "${CONDA_DEFAULT_ENV:-}" != ratinabox ]] || ! command -v python >/dev/null; then
+    if [[ "$cluster" == orcd ]]; then
+        if ! command -v conda >/dev/null; then
+            module load miniforge
+        fi
+    fi
+    if ! command -v conda >/dev/null; then
+        echo "Conda is unavailable. Load the cluster's Conda module and rerun." >&2
+        exit 1
+    fi
+    # Conda activation hooks may expect unset shell variables.
+    set +u
+    eval "$(conda shell.bash hook)"
+    conda activate ratinabox
+    set -u
+fi
+if ! command -v python >/dev/null; then
+    echo "Python is unavailable after activating ratinabox." >&2
+    exit 1
+fi
+printf 'Preflight Python %s (%s)\n' "$(command -v python)" "${CONDA_DEFAULT_ENV:-unreported environment}"
+if ! python -c 'import h5py'; then
+    echo "The companion MAT files require h5py. In the ratinabox environment, run:" >&2
+    echo "  conda install -n ratinabox --freeze-installed h5py" >&2
+    exit 1
 fi
 base=ranked_neuronal_ablation
 mkdir -p "$out/logs"
