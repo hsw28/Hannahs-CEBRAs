@@ -1,7 +1,7 @@
 function result = plot_figure4_heldout(dataRoot, geometryDimension, makeFigures)
 %PLOT_FIGURE4_HELDOUT Report and display Figure 4a-d and supplementary heatmaps.
 %   fig4 = plot_figure4_heldout;
-%   fig4 = plot_figure4_heldout([],5,false); % Report without making figures.
+%   fig4 = plot_figure4_heldout([],2,false); % Report without making figures.
 %
 % Reads per-run held-out NPZs from cond_consistency_across_rats_heldout.py.
 % Consistency uses the lowest-training-loss fit per session and dimension,
@@ -11,7 +11,10 @@ function result = plot_figure4_heldout(dataRoot, geometryDimension, makeFigures)
 if nargin < 1 || isempty(dataRoot)
     dataRoot = '/Users/Hannah/Programming/data_eyeblink/figure4_heldout_models';
 end
-if nargin < 2 || isempty(geometryDimension), geometryDimension = 5; end
+% Use two latent dimensions for the main geometry panel, matching the
+% dimensionality emphasized in the main figures. The saved held-out fits
+% still include 2, 5, and 10 dimensions for sensitivity analyses.
+if nargin < 2 || isempty(geometryDimension), geometryDimension = 2; end
 if nargin < 3, makeFigures = true; end
 ratIDs = ["0222","0307","0313","0314","0816"];
 sessions = ["A1","An","B1","B2"];
