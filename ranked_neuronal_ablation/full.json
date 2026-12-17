@@ -1,0 +1,12 @@
+{
+  "rats": ["rat0222", "rat0307", "rat0313", "rat0314", "rat0816"],
+  "fractions": [0, 0.10, 0.25, 0.50, 0.75, 0.90],
+  "model_seeds": 2,
+  "random_subsets": 10,
+  "permutations": 20,
+  "folds": 5,
+  "ranking_repeats": 1,
+  "min_cells": 2,
+  "activity_metric": "non_task_hz",
+  "activity_matched_subsets": 3
+}

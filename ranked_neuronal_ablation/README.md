@@ -1,0 +1,78 @@
+# Ranked neuronal ablation
+
+The rat0314 pilot uses two model seeds, three nested random orders, ten permutations per neuron per fold, and removal fractions 0%, 25%, 50%, and 75%. Ranking repeat 0 fixes the ablation order. A second independent five-fold partition and initialization sequence measures ranking reproducibility. The pilot launcher includes the highest non-task event-rate control. The activity-matched control is configured by `activity_matched_subsets`. It is disabled in the pilot and uses three nested orders per animal in the full run.
+
+## Inputs and preflight
+
+| Rat | Registered cells | Complete A(n) trials | Complete B(1) trials | A(n) place cells among registered |
+|---|---:|---:|---:|---:|
+| rat0222 | 108 | 50 | 50 | 34 |
+| rat0307 | 30 | 50 | 50 | 1 |
+| rat0313 | 67 | 50 | 50 | 19 |
+| rat0314 | 263 | 50 | 49 | 12 |
+| rat0816 | 192 | 49 | 49 | 33 |
+
+- `d42.docx` in the manuscript revision directory identifies the Fig. 2 registered-cell and Fig. 3 geometry analyses. `cond_compare5.py` and `cond_compare_iterations5_dim_grid.py` use the Fig. 2 exports `traceAnB1_An.mat` and `traceAnB1_B1.mat`. The original registered row order is preserved through feature selection. Exact full-trace matching supplies unique 1-based session cell indices. The existing exports supply the registration criteria operationally. This audit did not reconstruct registration from the original images.
+- `cond_consistencyAB_saved4_dims_heldout.py` and its Slurm driver supply the offset10 architecture, per-rat hyperparameters, complete 1–10 label-run rule, and existing 50/50 trial assignments with A(n) seed 1001 and B(1) seed 1002. The Fig. 2 decoder convention is `CSUS_score5.py`'s fixed 32-neighbor cosine classifier. The original Fig. 2 pipeline used 75/25 training and evaluated the full B(1) target session. Revised Fig. 3 used all cells for independently fitted sessions. Neither original output is a matched ablation baseline.
+- `matlab/plot_figure3_heldout.m` computes the Spearman correlation of the ten upper-triangle Euclidean centroid distances. The ablation code implements its population-SD scaling with the five **training** centroids in each session so scale estimation is independent of evaluation. It records raw centroid distances and RMS within-epoch dispersion, plus the standardized distance vectors. The reference script also reproduces the legacy scaling from the saved held-out embeddings.
+- Each complete trial contains ten imaging frames. CEBRA 0.4 normally allows a convolutional window to cross a concatenated trial boundary. The adapter edge-pads each trial independently during both training and inference, and excludes boundary differences from the time-delta sampler. The original input traces require no fitted normalization. These changes, the restricted Fig. 3 population, and the outer partition differences are relevant when comparing the regenerated 0% baseline to historical outputs.
+- `tebc_paper_data3.mat` contains A(n) `Ca_traces`, `MI_noCSUS15`, `MI_noCSUS15_shuff`, `Ca_peaks`, `Ca_ts`, `CS_times`, and `mod`. Companion and Fig. 2 A(n) source matrices matched exactly for all five animals. Place-cell classification follows `epochModulation_venn.m`'s shuffle percentile >0.95 criterion. Saved legacy task-modulation p-values are descriptive only. Rates are calculated from event times using the companion `plotRateMaskSummary.m`'s CS-to-2-s task window, with all such windows excluded from non-task exposure and only training CS windows included in task exposure. These are session-average event rates in Hz, with no spatial or running-speed restriction. Task-window event rates cover the companion conditioning window, which is longer than the modeled ten-frame segment. Missing MI or shuffle thresholds remain missing.
+
+## Attribution and independence
+
+Local CEBRA is 0.4.0. The [attribution API](https://cebra.ai/docs/api/pytorch/attribution.html) arrived in 0.6.0 and attributes PyTorch model outputs to inputs. In principle a loadable legacy encoder can be studied with generic attribution tools as an independently trained network. Encoder-coordinate attribution is a different target from balanced decoding accuracy. An end-to-end gradient method would require a differentiable readout or surrogate for the existing cosine kNN, and would still need independent folds. The [Unified CEBRA preprint](https://infoscience.epfl.ch/entities/publication/143faf3a-db8a-44b2-a67e-ecd5577c0a9d/preprintdetails) uses a shared label to combine recordings at training and inference. Its pooled estimator does not carry over to the present fits. No saved checkpoint was verified to have the exact registered input order, trial-local convolution, and inner training trials needed to reuse it for ranking.
+
+Ranking uses only A(n) outer training data. Each inner validation neuron is independently shifted by 1–9 frames within each trial, then scored through the fitted encoder and decoder. Negative scores are retained. The model is checkpointed before perturbation scoring, and results resume at fold boundaries. Random orders are nested and reused across model initialization seeds. Activity-matched orders preserve the number of removed neurons from each of five event-rate strata at every prefix. Evaluation reuses the A(n) model for decoding and geometry, within each seed and removal condition. B(1) training is used solely for the independent geometry model. Baseline fits are shared across all strategies.
+
+## Pilot on ORCD or Quest
+
+Run from the checkout root on the cluster with the existing `ratinabox` environment active. Both launchers use the same analysis. The ORCD template follows the repository's `mit_preemptable` and miniforge conventions. The Quest template follows the existing `gengpu` A100 job configuration.
+
+```bash
+DATA="$HOME/Programming/data_eyeblink"
+OUT="$DATA/ranked_ablation_pilot_orcd"
+bash ranked_neuronal_ablation/submit_pilot.sh orcd "$DATA" "$OUT"
+```
+
+The launcher submits the ranking job and a dependent 38-task ablation array. Pilot outputs include per-fit weights and embeddings, row-level permutation scores, ranking repeat agreement, session trial start frames and IDs, and the condition manifest. Re-submitting against the same output directory resumes completed folds and conditions. Use separate output directories for different configurations and clusters.
+
+After the array completes:
+
+```bash
+python ranked_neuronal_ablation/analyze.py --data "$DATA" --out "$OUT" --activity
+python ranked_neuronal_ablation/figures.py --out "$OUT"
+python ranked_neuronal_ablation/reference.py --data "$DATA" --out "$OUT"
+python ranked_neuronal_ablation/forecast.py --data "$DATA" --out "$OUT" --activity
+```
+
+Rat-level means average repetitions and seeds first. Curve areas are normalized by the shared range of nominal removal fractions. Rat-level paired t tests use Student-t confidence intervals and Holm correction by outcome across the three primary comparisons. The activity comparisons are secondary. An undefined geometry correlation is flagged and propagated to the corresponding animal curve area. With one rat, report descriptive effects only. `historical_rat0314.csv` contains available 2D Fig. 2 dimension-grid and Fig. 3 checkpoint references with source paths. Compare these descriptively alongside the pilot 0% rows in `manifest.csv`. The 100 local 2D decoding grid rows average 0.655 within A(n) and 0.355 for B(1) transfer. The 20 local Fig. 3 geometry checkpoint pairs average 0.873. The matched restricted-neuron baseline is generated afresh by the pilot.
+
+## Five-rat submission
+
+Use one cluster for the complete run. The launcher snapshots the configuration, verifies the companion inputs, submits the ranking array, and schedules the ablation array and CPU report job with success dependencies. The fourth and fifth arguments cap concurrent GPU tasks on the primary and secondary allocations. Omit the fifth argument for a single-allocation run. With two allocations, both ranking arrays must finish before the two disjoint ablation arrays start. The CPU report waits for both ablation arrays.
+
+```bash
+# MIT ORCD
+module load miniforge
+source activate ratinabox
+cd "$HOME/Programming/Hannahs-CEBRAs"
+DATA="$HOME/Programming/data_eyeblink"
+bash ranked_neuronal_ablation/submit_full.sh orcd "$DATA" "$DATA/ranked_ablation_full_orcd" 2 6
+```
+
+```bash
+# Northwestern Quest
+eval "$(conda shell.bash hook)"
+conda activate ratinabox
+cd "$HOME/Programming/Hannahs-CEBRAs"
+DATA="$HOME/Programming/data_eyeblink"
+bash ranked_neuronal_ablation/submit_full.sh quest "$DATA" "$DATA/ranked_ablation_full_quest" 8 2
+```
+
+ORCD uses `mit_normal_gpu` and defaults the second allocation to `mit_preemptable_gpu`. Set `SECONDARY_ACCOUNT` to the Slurm account name if the second allocation requires an explicit account, and use `SECONDARY_PARTITION` if it uses a different GPU partition. Quest uses `gengpu` with `p32472` and `b1227` with `b1227`, based on the existing Fig. 3 and Fig. 4 scripts. Set `PRIMARY_ACCOUNT` if your regular billing account differs. The output directory records job IDs and logs. Once prior jobs have ended, use the same launcher and output path to retry a failed run and reuse completed checkpoints. If `tebc_paper_data3.mat` or a required per-rat export is missing on the chosen cluster, the launcher exits before submitting the arrays.
+
+## Compute scale
+
+The primary pilot has 64 ablation fits plus 10 ranking fits. The highest-rate control adds 12 fits, bringing the launched pilot design to 86 fits and 1.548 million training steps. Perturbation scoring reuses each fitted fold encoder and batches inference across permutations of one neuron. The five-rat design in `full.json` has 1,220 ablation fits and 25 ranking fits, or 52.29 million steps. The highest-rate arm adds 100 fits and 4.20 million steps. Three activity-matched orders add 300 fits and 12.60 million steps. The full launcher therefore submits five ranking tasks totaling 25 encoder fits, 810 ablation tasks totaling 1,620 encoder fits, and one CPU report job. These counts use two model seeds. The smallest retained population at 90% removal is three cells for rat0307. The same maximum fraction is configured for all strategies.
+
+The fit-only full-run estimate in GPU hours is 14.53 times the measured seconds per 1,000 training steps for the primary design, or 19.19 times with both activity arms. Add permutation time, startup and checkpoint overhead. `forecast.py` replaces that simple expression with a pilot-based projection of fit and perturbation time by rat. Compare `runtime.csv` with Slurm elapsed time and GPU model logs to distinguish fit duration from allocation time. 
