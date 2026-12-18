@@ -12,7 +12,7 @@ case "$cluster" in
     orcd)
         cpu=(--partition=mit_normal)
         primary=(--partition=mit_normal_gpu --time=06:00:00)
-        secondary=(--partition="${SECONDARY_PARTITION:-mit_preemptable_gpu}")
+        secondary=(--partition="${SECONDARY_PARTITION:-mit_preemptable}")
         ;;
     quest)
         cpu=(--partition=normal --account="${PRIMARY_ACCOUNT:-p32472}")
@@ -55,9 +55,21 @@ if ! command -v python >/dev/null; then
     exit 1
 fi
 printf 'Preflight Python %s (%s)\n' "$(command -v python)" "${CONDA_DEFAULT_ENV:-unreported environment}"
-if ! python -c 'import h5py'; then
-    echo "The companion MAT files require h5py. In the ratinabox environment, run:" >&2
-    echo "  conda install -n ratinabox --freeze-installed h5py" >&2
+feature_source=()
+companion="${COMPANION_MAT:-$data/tebc_paper_data3.mat}"
+verified="$data/ranked_ablation_cell_features.csv"
+if [[ -f "$companion" ]]; then
+    if ! python -c 'import h5py'; then
+        echo "The companion MAT file requires h5py. Run:" >&2
+        echo "  conda install -n ratinabox --freeze-installed h5py" >&2
+        exit 1
+    fi
+    feature_source=(--companion "$companion")
+elif [[ -z "${COMPANION_MAT:-}" && -f "$verified" ]]; then
+    feature_source=(--verified-features "$verified")
+else
+    echo "Missing companion MAT file: $companion" >&2
+    echo "Set COMPANION_MAT to its path or copy the verified export to $verified." >&2
     exit 1
 fi
 base=ranked_neuronal_ablation
@@ -73,13 +85,19 @@ else
 fi
 args=(--data "$data" --out "$out" --config "$run_config")
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-python "$base/features.py" "${args[@]}"
+python "$base/features.py" "${args[@]}" "${feature_source[@]}"
 rats=$(python -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["rats"]))' "$run_config")
-count=$(python "$base/ablate.py" "${args[@]}" --activity --count)
+plan=$(mktemp "$out/ablation-plan.XXXXXX")
+counts=$(python "$base/grouped_ablation.py" "${args[@]}" --plan "$plan" --make-plan \
+    --primary-limit "$limit" --secondary-limit "$secondary_limit" \
+    --group-size "${GROUP_SIZE:-10}")
+read -r count primary_count secondary_count <<< "$counts"
+printf 'Ablation conditions: %s; primary Slurm tasks: %s; secondary Slurm tasks: %s\n' \
+    "$count" "$primary_count" "$secondary_count"
 submit_gpu() {
     local phase=$1 lane=$2 indices=$3 cap=$4 job
     local -a phase_args=()
-    if [[ "$phase" == ablate ]]; then phase_args=(--activity); fi
+    if [[ "$phase" == grouped_ablation ]]; then phase_args=(--plan "$plan"); fi
     shift 4
     job=$(sbatch --parsable --array="$indices%$cap" \
         --output="$out/logs/$phase-$lane-%A_%a.log" "$@" \
@@ -88,44 +106,34 @@ submit_gpu() {
     printf '%s' "${job%%;*}"
 }
 
-# Interleave the ablation indices across allocations so both receive a mix
-# of animals and removal fractions in proportion to their slot counts.
-lane_ranges() {
-    local first=$1 width=$2 stride=$3 last delimiter=""
-    while (( first < count )); do
-        last=$((first+width-1))
-        if (( last >= count )); then
-            last=$((count-1))
-        fi
-        printf '%s%d-%d' "$delimiter" "$first" "$last"
-        delimiter=,
-        first=$((first+stride))
-    done
-}
-
-if (( secondary_limit > 0 )); then
-    # Keep at least one ranking task on each allocation.
-    rank_cut=$(( rats-secondary_limit ))
-    if (( rank_cut < limit )); then rank_cut=$limit; fi
-    if (( rank_cut >= rats )); then rank_cut=$((rats-1)); fi
-    rank1=$(submit_gpu rank primary "0-$((rank_cut-1))" "$limit" "${primary[@]}")
-    rank2=$(submit_gpu rank secondary "$rank_cut-$((rats-1))" "$secondary_limit" "${secondary[@]}")
-    ranking_dependency="$rank1:$rank2"
+# Existing rankings can be reused after the original ranking jobs have finished.
+if [[ "${RESUME_ABLATION:-0}" == 1 ]]; then
+    python - "$run_config" "$out" <<'PY_CHECK'
+import json
+import sys
+from pathlib import Path
+cfg = json.load(open(sys.argv[1]))
+out = Path(sys.argv[2])
+for rat in cfg["rats"]:
+    if not (out / rat / "ranking" / "ranking0.csv").is_file():
+        sys.exit(f"Missing completed ranking for {rat}")
+print("All ranking files present; resuming ablations.")
+PY_CHECK
+    dependency=()
 else
     ranking_dependency=$(submit_gpu rank primary "0-$((rats-1))" "$limit" "${primary[@]}")
+    dependency=(--dependency="afterok:$ranking_dependency" --kill-on-invalid-dep=yes)
 fi
 
-dependency=(--dependency="afterok:$ranking_dependency" --kill-on-invalid-dep=yes)
-if (( secondary_limit > 0 )); then
-    slots=$((limit+secondary_limit))
-    ablate1=$(submit_gpu ablate primary "$(lane_ranges 0 "$limit" "$slots")" \
-        "$limit" "${primary[@]}" "${dependency[@]}")
-    ablate2=$(submit_gpu ablate secondary "$(lane_ranges "$limit" "$secondary_limit" "$slots")" \
-        "$secondary_limit" "${secondary[@]}" "${dependency[@]}")
+ablate1=$(submit_gpu grouped_ablation primary "0-$((primary_count-1))" \
+    "$limit" "${primary[@]}" ${dependency[@]+"${dependency[@]}"})
+if (( secondary_count > 0 )); then
+    ablate2=$(submit_gpu grouped_ablation secondary \
+        "$primary_count-$((primary_count+secondary_count-1))" \
+        "$secondary_limit" "${secondary[@]}" ${dependency[@]+"${dependency[@]}"})
     ablation_dependency="$ablate1:$ablate2"
 else
-    ablation_dependency=$(submit_gpu ablate primary "0-$((count-1))" "$limit" \
-        "${primary[@]}" "${dependency[@]}")
+    ablation_dependency="$ablate1"
 fi
 
 report=$(sbatch --parsable "${cpu[@]}" --dependency="afterok:$ablation_dependency" \

@@ -1,7 +1,6 @@
 """Export companion measurements only after exact source-trace verification."""
+from hashlib import sha256
 from pathlib import Path
-
-import h5py
 import numpy as np
 import pandas as pd
 
@@ -28,9 +27,25 @@ def in_windows(events, windows):
     return hits
 
 
-def export(args, rat):
+def export(args, rat, verified):
     _, cells, frames, train, _ = load_session(args.data, rat, "An")
     _, b_cells, _, _, _ = load_session(args.data, rat, "B1")
+    registered = read_mat(variables(args.data, rat), "traceAnB1_An")
+    fingerprint = sha256(np.asarray(registered, dtype="<f8").tobytes(order="C"))
+    fingerprint.update(np.asarray(frames[train], dtype="<i8").tobytes(order="C"))
+    fingerprint = fingerprint.hexdigest()
+    if verified is not None:
+        table = verified[verified.rat == rat].sort_values("registered_row")
+        if (table.source_sha256.unique().tolist() != [fingerprint] or
+                not np.array_equal(table.registered_row, np.arange(1, len(cells)+1)) or
+                not np.array_equal(table.an_cell, cells) or
+                not np.array_equal(table.b1_cell, b_cells)):
+            raise ValueError(f"{rat}: verified companion export does not match this registration or split")
+        save_table(args, rat, train, table)
+        return
+
+    import h5py
+
     with h5py.File(args.companion or args.data / "tebc_paper_data3.mat") as f:
         g = f[rat]
         day = "".join(map(chr, g["An"][:].ravel()))
@@ -66,21 +81,29 @@ def export(args, rat):
     valid = np.isfinite(events) & (events > start) & (events < end)
     non_task = (valid & ~in_windows(events, all_windows)).sum(axis=1)/(end-start-full_duration)
     task = (valid & in_windows(events, train_windows)).sum(axis=1)/train_duration
-    table = pd.DataFrame(dict(rat=rat, day=day, registered_row=np.arange(1, len(cells)+1),
+    table = pd.DataFrame(dict(rat=rat, day=day, source_sha256=fingerprint,
+                              registered_row=np.arange(1, len(cells)+1),
                               an_cell=cells, b1_cell=b_cells, spatial_mi=mi[cells-1],
                               mi_shuffle_percentile=shuffle[cells-1],
                               place_cell=np.where(np.isfinite(shuffle[cells-1]),
                                                   (shuffle[cells-1] > .95).astype(float), np.nan),
                               task_modulated_descriptive=mod, non_task_hz=non_task, task_hz=task,
                               max_cs_alignment_error_s=max(error)))
+    save_table(args, rat, train, table)
+
+
+def save_table(args, rat, train, table):
     atomic_csv(table, args.out / rat / "cell_features.csv")
-    print(f"{rat}: {len(cells)} registered neurons, {len(train)} A(n) training trials, "
+    print(f"{rat}: {len(table)} registered neurons, {len(train)} A(n) training trials, "
           f"{int(table.place_cell.sum())} place cells", flush=True)
 
 
 if __name__ == "__main__":
     p = options(__doc__)
-    p.add_argument("--companion", type=Path)
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--companion", type=Path)
+    source.add_argument("--verified-features", type=Path)
     args = p.parse_args()
+    verified = pd.read_csv(args.verified_features) if args.verified_features else None
     for rat in config(args)["rats"]:
-        export(args, rat)
+        export(args, rat, verified)
