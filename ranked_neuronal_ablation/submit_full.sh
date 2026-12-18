@@ -11,12 +11,16 @@ secondary=()
 case "$cluster" in
     orcd)
         cpu=(--partition=mit_normal)
-        primary=(--partition=mit_normal_gpu --time=06:00:00)
+        primary=(--partition=mit_normal_gpu)
+        rank_walltime=${RANK_WALLTIME:-01:00:00}
+        ablation_walltime=${ABLATION_WALLTIME:-03:00:00}
         secondary=(--partition="${SECONDARY_PARTITION:-mit_preemptable}")
         ;;
     quest)
         cpu=(--partition=normal --account="${PRIMARY_ACCOUNT:-p32472}")
         primary=(--partition=gengpu --account="${PRIMARY_ACCOUNT:-p32472}")
+        rank_walltime=${RANK_WALLTIME:-02:00:00}
+        ablation_walltime=${ABLATION_WALLTIME:-06:00:00}
         secondary=(--partition="${SECONDARY_PARTITION:-b1227}"
                    --account="${SECONDARY_ACCOUNT:-b1227}")
         ;;
@@ -58,15 +62,16 @@ printf 'Preflight Python %s (%s)\n' "$(command -v python)" "${CONDA_DEFAULT_ENV:
 feature_source=()
 companion="${COMPANION_MAT:-$data/tebc_paper_data3.mat}"
 verified="$data/ranked_ablation_cell_features.csv"
-if [[ -f "$companion" ]]; then
+if [[ -z "${COMPANION_MAT:-}" && -f "$verified" ]]; then
+    feature_source=(--verified-features "$verified")
+elif [[ -f "$companion" ]]; then
     if ! python -c 'import h5py'; then
         echo "The companion MAT file requires h5py. Run:" >&2
         echo "  conda install -n ratinabox --freeze-installed h5py" >&2
+        echo "Alternatively, copy the verified export to $verified." >&2
         exit 1
     fi
     feature_source=(--companion "$companion")
-elif [[ -z "${COMPANION_MAT:-}" && -f "$verified" ]]; then
-    feature_source=(--verified-features "$verified")
 else
     echo "Missing companion MAT file: $companion" >&2
     echo "Set COMPANION_MAT to its path or copy the verified export to $verified." >&2
@@ -94,12 +99,16 @@ counts=$(python "$base/grouped_ablation.py" "${args[@]}" --plan "$plan" --make-p
 read -r count primary_count secondary_count <<< "$counts"
 printf 'Ablation conditions: %s; primary Slurm tasks: %s; secondary Slurm tasks: %s\n' \
     "$count" "$primary_count" "$secondary_count"
+printf 'GPU wall times: ranking %s; grouped ablation %s\n' "$rank_walltime" "$ablation_walltime"
 submit_gpu() {
-    local phase=$1 lane=$2 indices=$3 cap=$4 job
+    local phase=$1 lane=$2 indices=$3 cap=$4 job walltime=$rank_walltime
     local -a phase_args=()
-    if [[ "$phase" == grouped_ablation ]]; then phase_args=(--plan "$plan"); fi
+    if [[ "$phase" == grouped_ablation ]]; then
+        phase_args=(--plan "$plan")
+        walltime=$ablation_walltime
+    fi
     shift 4
-    job=$(sbatch --parsable --array="$indices%$cap" \
+    job=$(sbatch --parsable --array="$indices%$cap" --time="$walltime" \
         --output="$out/logs/$phase-$lane-%A_%a.log" "$@" \
         "$base/$cluster.sbatch" "$phase" "${args[@]}" ${phase_args[@]+"${phase_args[@]}"}) || return
     printf '%s %s %s\n' "$phase" "$lane" "$job" | tee -a "$out/job_ids.txt" >&2
