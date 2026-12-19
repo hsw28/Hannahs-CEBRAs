@@ -13,7 +13,7 @@ from model import TrialCEBRA, decoder, embed, fit, parameters, rho, score
 
 
 def run(args, rat, cfg):
-    x, cells, frames, outer, _ = load_session(args.data, rat, "An")
+    x, cells, frames, outer, _ = load_session(args.data, rat, "An", args.fig2)
     print(f"{rat}: {len(cells)} eligible neurons", flush=True)
     kw = parameters(rat, args)
     key = digest(cfg, kw, cells.tolist(), trial_starts(frames, outer),
@@ -41,7 +41,8 @@ def run(args, rat, cfg):
                 if meta.pop("key") != key:
                     raise ValueError(f"Ranking model provenance mismatch in {stamp}")
                 timing = meta
-                model = TrialCEBRA.load(str(weights))
+                from model import CEBRA
+                model = (CEBRA if args.fig2 else TrialCEBRA).load(str(weights))
             else:
                 model, timing = fit(x[train], kw, seed)
                 root.mkdir(parents=True, exist_ok=True)
@@ -67,7 +68,7 @@ def run(args, rat, cfg):
                     shifts = rng.integers(1, 10, size=len(val))
                     indices = (np.arange(10)[None, :] - shifts[:, None]) % 10
                     shifted[perm, :, :, column] = np.take_along_axis(val_x[:, :, column], indices, axis=1)
-                transformed = embed(model, shifted).reshape(count, -1, 2)
+                transformed = embed(model, shifted).reshape(count, -1, kw["output_dimension"])
                 for perm, z in enumerate(transformed):
                     accuracy = score(dec, z)
                     rows.append(dict(rat=rat, repeat=repeat, fold=fold, seed=seed,

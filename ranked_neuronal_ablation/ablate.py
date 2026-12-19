@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from common import STRATEGIES, atomic_csv, config, digest, exclusive_run, load_session, options, trial_starts
-from model import decoder, embed, fit, geometry, parameters, rho, score
+from model import phase_labels, decoder, embed, fit, geometry, parameters, rho, score
 
 
 def conditions(cfg, with_activity):
@@ -47,8 +47,8 @@ def checkpoint(root, session, train, test, cross, kw, seed, key):
 
 def run(args, cfg, index, condition):
     rat, seed_index, fraction, strategy, rep = condition
-    xa, ca, fa, ta, va = load_session(args.data, rat, "An")
-    xb, cb, fb, tb, vb = load_session(args.data, rat, "B1")
+    xa, ca, fa, ta, va = load_session(args.data, rat, "An", args.fig2)
+    xb, cb, fb, tb, vb = load_session(args.data, rat, "B1", args.fig2)
     n = len(ca)
     if n != len(cb):
         raise ValueError(f"{rat}: registration count mismatch")
@@ -96,19 +96,38 @@ def run(args, cfg, index, condition):
                     b1_train=json.dumps(trial_starts(fb, tb)), b1_test=json.dumps(trial_starts(fb, vb)),
                     an_seed=seed+1, b1_seed=seed+2, parameters=json.dumps(kw, sort_keys=True),
                     ranking_path=str(rank_path), an_model=str(root/"An.pt"), b1_model=str(root/"B1.pt"))
+    if args.fig2:
+        # Original hold_out(...,75) cuts by frame, including partial trials.
+        xa = xa.reshape(-1, n)
+        xb = xb.reshape(-1, n)
+        ac, bc = int(.75*len(xa)), int(.75*len(xb))
+        for session, frames, cut in [("an", fa, ac), ("b1", fb, bc)]:
+            ids = frames.ravel() + 1
+            metadata[session+"_train"] = json.dumps(ids[:cut].tolist())
+            metadata[session+"_test"] = json.dumps(ids[cut:].tolist())
+        metadata.update(protocol="fig2", split_unit="frame_1based", transfer_frames=len(xb))
     key = digest(metadata, rank_key, hashlib.sha256(xa.tobytes()+xb.tobytes()).hexdigest())
     result_path = root / "result.csv"
     if result_path.exists():
         if pd.read_csv(result_path).key.unique().tolist() != [key]:
             raise ValueError(f"Condition checkpoint mismatch in {result_path}")
         return
-    a = checkpoint(root, "An", xa[ta][:, :, keep], xa[va][:, :, keep],
-                   xb[vb][:, :, keep], kw, seed+1, key)
-    b = checkpoint(root, "B1", xb[tb][:, :, keep], xb[vb][:, :, keep], None, kw, seed+2, key)
-    dec = decoder(a["train"])
-    da, ma, sa = geometry(a["train"], a["test"])
-    db, mb, sb = geometry(b["train"], b["test"])
-    row = dict(metadata, key=key, within_an=score(dec, a["test"]), transfer_b1=score(dec, a["cross"]),
+    if args.fig2:
+        a = checkpoint(root, "An", xa[:ac, keep], xa[ac:, keep], xb[:, keep], kw, seed+1, key)
+        b = checkpoint(root, "B1", xb[:bc, keep], xb[bc:, keep], None, kw, seed+2, key)
+        dec = decoder(a["train"])
+        within = dec.score(a["test"], phase_labels(len(a["test"]), ac))
+        transfer = dec.score(a["cross"], phase_labels(len(xb)))
+    else:
+        ac = bc = 0
+        a = checkpoint(root, "An", xa[ta][:, :, keep], xa[va][:, :, keep],
+                       xb[vb][:, :, keep], kw, seed+1, key)
+        b = checkpoint(root, "B1", xb[tb][:, :, keep], xb[vb][:, :, keep], None, kw, seed+2, key)
+        dec = decoder(a["train"])
+        within, transfer = score(dec, a["test"]), score(dec, a["cross"])
+    da, ma, sa = geometry(a["train"], a["test"], ac)
+    db, mb, sb = geometry(b["train"], b["test"], bc)
+    row = dict(metadata, key=key, within_an=within, transfer_b1=transfer,
                geometry=rho(da, db), an_distances=json.dumps(da.tolist()),
                b1_distances=json.dumps(db.tolist()), an_mean_centroid_distance=ma,
                b1_mean_centroid_distance=mb, an_dispersion=sa, b1_dispersion=sb,

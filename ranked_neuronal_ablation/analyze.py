@@ -83,6 +83,11 @@ def summarize(args):
     if missing:
         raise ValueError(f"Missing conditions: {', '.join(missing)}")
     manifest = pd.concat([pd.read_csv(path) for path in paths], ignore_index=True)
+    if "protocol" in manifest:
+        if not args.fig2 or not manifest.protocol.eq("fig2").all():
+            raise ValueError("Mixed or incorrect decoding protocols")
+    elif args.fig2:
+        raise ValueError("Missing Figure 2 protocol metadata")
     actual = list(manifest[["rat", "seed_index", "fraction", "strategy", "repetition"]]
                   .itertuples(index=False, name=None))
     if expected != actual:

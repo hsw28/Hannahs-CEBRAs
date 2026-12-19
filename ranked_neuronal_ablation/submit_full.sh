@@ -61,7 +61,12 @@ fi
 printf 'Preflight Python %s (%s)\n' "$(command -v python)" "${CONDA_DEFAULT_ENV:-unreported environment}"
 feature_source=()
 companion="${COMPANION_MAT:-$data/tebc_paper_data3.mat}"
+config_source=ranked_neuronal_ablation/full.json
 verified="$data/ranked_ablation_cell_features.csv"
+if [[ "${PROTOCOL:-}" == fig2 ]]; then
+    config_source=ranked_neuronal_ablation/fig2.json
+    verified="${FIG2_FEATURES:-$data/ranked_ablation_fig2_features.csv}"
+fi
 if [[ -z "${COMPANION_MAT:-}" && -f "$verified" ]]; then
     feature_source=(--verified-features "$verified")
 elif [[ -f "$companion" ]]; then
@@ -81,12 +86,12 @@ base=ranked_neuronal_ablation
 mkdir -p "$out/logs"
 run_config="$out/config.json"
 if [[ -f "$run_config" ]]; then
-    cmp -s "$base/full.json" "$run_config" || {
+    cmp -s "$config_source" "$run_config" || {
         echo "Configuration changed. Use a new output directory or restore $run_config." >&2
         exit 2
     }
 else
-    cp "$base/full.json" "$run_config"
+    cp "$config_source" "$run_config"
 fi
 args=(--data "$data" --out "$out" --config "$run_config")
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1

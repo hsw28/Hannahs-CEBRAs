@@ -43,6 +43,7 @@ def config(args):
         raise ValueError("Expected increasing unique fractions starting at zero and below one")
     if not cfg["rats"] or len(set(cfg["rats"])) != len(cfg["rats"]):
         raise ValueError("Expected unique animal IDs")
+    args.fig2 = cfg.get("protocol") == "fig2"
     return cfg
 
 
@@ -56,7 +57,7 @@ def read_mat(folder, name):
         val for key, val in values.items() if not key.startswith("__"))
 
 
-def load_session(data, rat, session):
+def load_session(data, rat, session, fig2=False):
     folder = variables(data, rat)
     registered = read_mat(folder, "traceAnB1_" + session)
     original = read_mat(folder, "trace" + session)
@@ -83,6 +84,15 @@ def load_session(data, rat, session):
     x = np.ascontiguousarray(registered.T[frames], dtype=np.float32)
     if not np.isfinite(x).all():
         raise ValueError(f"{rat} {session}: nonfinite trial data")
+    if fig2:
+        selected = np.flatnonzero(positive)
+        if len(selected) % 10 == 9:
+            selected = selected[9:]
+        if not np.array_equal(selected, frames.ravel()):
+            raise ValueError(f"{rat} {session}: Fig. 2 frames differ from complete trials")
+        # Only fully training-side trials are eligible for ranking and activity.
+        cut = int(.75 * len(selected)) // 10
+        return x, cells, frames, np.arange(cut), np.arange(cut, len(frames))
     order = np.random.RandomState(SESSIONS[session]).permutation(len(frames))
     cut = len(order) // 2
     return x, cells, frames, order[:cut], order[cut:]

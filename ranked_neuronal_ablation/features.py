@@ -28,8 +28,8 @@ def in_windows(events, windows):
 
 
 def export(args, rat, verified):
-    _, cells, frames, train, _ = load_session(args.data, rat, "An")
-    _, b_cells, _, _, _ = load_session(args.data, rat, "B1")
+    _, cells, frames, train, _ = load_session(args.data, rat, "An", args.fig2)
+    _, b_cells, _, _, _ = load_session(args.data, rat, "B1", args.fig2)
     registered = read_mat(variables(args.data, rat), "traceAnB1_An")
     fingerprint = sha256(np.asarray(registered, dtype="<f8").tobytes(order="C"))
     fingerprint.update(np.asarray(frames[train], dtype="<i8").tobytes(order="C"))

@@ -21,6 +21,15 @@ def trial_windows(dataset, index):
     return start + local
 
 
+class SeededNativeCEBRA(CEBRA):
+    """Standard CEBRA indexing with the same explicit RNG seeding as TrialCEBRA."""
+    def _prepare_loader(self, dataset, max_iterations, is_multisession):
+        loader, solver = super()._prepare_loader(dataset, max_iterations, is_multisession)
+        loader.distribution.generator.manual_seed(torch.initial_seed())
+        loader.distribution.prior.generator.manual_seed(torch.initial_seed() + 1)
+        return loader, solver
+
+
 class TrialCEBRA(CEBRA):
     def _prepare_data(self, X, y):
         dataset, multi = super()._prepare_data(X, y)
@@ -42,10 +51,15 @@ class TrialCEBRA(CEBRA):
 
 def parameters(rat, args):
     lr, temperature, steps, distance, mode = PARAMETERS[rat]
-    return dict(model_kwargs(dict(learning_rate=lr, min_temperature=temperature,
+    kw = dict(model_kwargs(dict(learning_rate=lr, min_temperature=temperature,
                                   max_iterations=args.smoke_iterations or steps,
                                   distance=distance, temp_mode=mode), 2),
                 device=args.device)
+    if getattr(args, "fig2", False):
+        kw["output_dimension"] = 3
+        if mode == "auto":
+            kw.pop("temperature_mode")  # same omission as cond_compare_iterations5.py
+    return kw
 
 
 def fit(x, kw, seed):
@@ -58,7 +72,11 @@ def fit(x, kw, seed):
         torch.backends.cudnn.benchmark = False
         torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
-    model = TrialCEBRA(**kw).fit(x.reshape(-1, x.shape[-1]), labels(x.shape[0]*10))
+    flat = x.reshape(-1, x.shape[-1])
+    if kw["output_dimension"] == 3:
+        model = SeededNativeCEBRA(**kw).fit(flat, phase_labels(len(flat)))
+    else:
+        model = TrialCEBRA(**kw).fit(flat, labels(len(flat)))
     if cuda:
         torch.cuda.synchronize()
     return model, dict(fit_seconds=time.perf_counter()-started,
@@ -67,6 +85,11 @@ def fit(x, kw, seed):
 
 @torch.inference_mode()
 def embed(model, trials, batch_frames=2048):
+    if not isinstance(model, TrialCEBRA):
+        if trials.ndim == 4:
+            # Keep independent perturbations separate at convolution boundaries.
+            return np.stack([embed(model, v) for v in trials])
+        return model.transform(trials.reshape(-1, trials.shape[-1]))
     net = model.model_.eval()
     x = torch.as_tensor(trials, device=model.device_).reshape(-1, 10, trials.shape[-1])
     offsets = torch.arange(-model.offset_.left, model.offset_.right, device=x.device)
@@ -81,24 +104,28 @@ def embed(model, trials, batch_frames=2048):
     return embedding
 
 
+def phase_labels(n, start=0):
+    return ((np.arange(start, start+n) % 10) // 2 + 1).astype(np.float32)
+
+
 def decoder(z):
-    return KNeighborsClassifier(n_neighbors=32, metric="cosine").fit(z, labels(len(z)))
+    return KNeighborsClassifier(n_neighbors=32, metric="cosine").fit(z, phase_labels(len(z)))
 
 
 def score(dec, z):
     return balanced_accuracy_score(labels(len(z)), dec.predict(z))
 
 
-def geometry(train, test):
-    def centroids(z):
-        y = labels(len(z))
+def geometry(train, test, start=0):
+    def centroids(z, offset=0):
+        y = phase_labels(len(z), offset)
         return np.stack([z[y == phase].mean(axis=0) for phase in range(1, 6)])
     ref = centroids(train)
-    center = centroids(test)
+    center = centroids(test, start)
     scale = ref.std(axis=0)
     distance = pdist((center - ref.mean(axis=0)) / np.where(scale == 0, 1, scale))
     raw = pdist(center)
-    residual = test - center[labels(len(test)).astype(int)-1]
+    residual = test - center[phase_labels(len(test), start).astype(int)-1]
     dispersion = np.sqrt(np.mean(np.sum(residual**2, axis=1)))
     return distance, raw.mean(), dispersion
 

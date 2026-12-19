@@ -47,6 +47,8 @@ python ranked_neuronal_ablation/forecast.py --data "$DATA" --out "$OUT" --activi
 
 Rat-level means average repetitions and seeds first. Curve areas are normalized by the shared range of nominal removal fractions. Rat-level paired t tests use Student-t confidence intervals and Holm correction by outcome across the three primary comparisons. The activity comparisons are secondary. An undefined geometry correlation is flagged and propagated to the corresponding animal curve area. With one rat, report descriptive effects only. `historical_rat0314.csv` contains available 2D Fig. 2 dimension-grid and Fig. 3 checkpoint references with source paths. Compare these descriptively alongside the pilot 0% rows in `manifest.csv`. The 100 local 2D decoding grid rows average 0.655 within A(n) and 0.355 for B(1) transfer. The 20 local Fig. 3 geometry checkpoint pairs average 0.873. The matched restricted-neuron baseline is generated afresh by the pilot.
 
+Rat-level trajectories in the figures use a fixed palette (rat1/rat0222 blue, rat2/rat0307 orange, rat3/rat0313 yellow, rat4/rat0314 purple, rat5/rat0816 green). The rat-equal mean is black. Removal-strategy curves use their respective strategy colors. SVG labels are saved as editable text.
+
 ## Five-rat submission
 
 Use one cluster for the complete run. The launcher activates `ratinabox` if needed, snapshots the configuration, verifies the companion inputs, submits the ranking array, and schedules the ablation array and CPU report job with success dependencies. The fourth and fifth arguments cap concurrent GPU tasks on the primary and secondary allocations. Omit the fifth argument for a single-allocation run. All ranking tasks run on the primary GPU allocation. With two allocations, the ranking array must finish before the two disjoint ablation arrays start. Each Slurm task processes at most ten conditions sequentially by default, reducing the number of submitted jobs to respect submission quotas. Set `GROUP_SIZE` to change this grouping. MIT wall-time defaults are one hour for ranking and three hours for grouped ablation, based on the observed approximately 20-minute ranking runs on MIT. Quest defaults are two and six hours respectively pending measured timing. Override these with `RANK_WALLTIME` and `ABLATION_WALLTIME` if necessary. The CPU report waits for both ablation arrays.
@@ -70,6 +72,42 @@ bash ranked_neuronal_ablation/submit_full.sh quest "$DATA" "$DATA/ranked_ablatio
 ```
 
 ORCD uses `mit_normal_gpu` and defaults the second allocation to `mit_preemptable`. Set `SECONDARY_ACCOUNT` to the Slurm account name if the second allocation requires an explicit account, and use `SECONDARY_PARTITION` if it uses a different GPU partition. Quest uses `gengpu` with `p32472` and `b1227` with `b1227`, based on the existing Fig. 3 and Fig. 4 scripts. Set `PRIMARY_ACCOUNT` if your regular billing account differs. The feature preflight reads MATLAB v7.3 companion data with `h5py`. If it is missing from the cluster environment, install it with `conda install -n ratinabox --freeze-installed h5py`. The output directory records job IDs and logs. Once prior jobs have ended, use the same launcher and output path to retry a failed run and reuse completed checkpoints. If all rankings are complete, run the launcher with `RESUME_ABLATION=1` to skip the ranking submission. If replacing already queued arrays, cancel only their pending tasks and the old report job. Existing running conditions can finish and will be protected by the per-condition locks. If `tebc_paper_data3.mat` is elsewhere, set `COMPANION_MAT` to its absolute path. The launcher prefers the verified `ranked_ablation_cell_features.csv` in the top-level `data_eyeblink` directory when available, so no h5py installation is needed in that case. Set `COMPANION_MAT` explicitly to use the original MAT source. The launcher checks the CSV against the A(n) registered traces, training trial frames, and original cell IDs in both sessions before importing it. Missing input exports or verification failures stop submission.
+
+## Fig. 2 baseline protocol comparison
+
+The original Fig. 2j across-environment mean is approximately 42.1% in the available Fig. 2 source audit. The transferred zero-removal ablation run averaged 24.9% under the different trial-local, two-dimensional, 50/50 protocol. The historical 2D grid values also exceed the new baseline in the two parameter-matched animals with available dimension grids. The ablation Results summary is provisional pending characterization of this discrepancy.
+
+`baseline_bridge.py` runs six prespecified unablated protocols, two seeds per rat. It varies latent dimensionality, training fraction, and indexing independently and includes the historical Fig. 2 implementation as a descriptive benchmark. The controlled arms report identical held-out B(1) trials and a common A(n) test subset, as well as all B(1) trials. The historical arm reproduces the original chronological frame split and ordinary accuracy. These diagnostic results must not be used to select hyperparameters by their biological effect. The full bridge requires 60 A(n) fits with no ablations or independently fitted B(1) models.
+
+On MIT, from the repository root:
+
+```bash
+DATA="$HOME/Programming/data_eyeblink"
+OUT="$DATA/ranked_ablation_baseline_bridge"
+mkdir -p "$OUT/logs"
+sbatch --partition=mit_normal_gpu --time=02:00:00 --array=0-9%2 \
+  --output="$OUT/logs/bridge-%A_%a.log" \
+  ranked_neuronal_ablation/orcd.sbatch baseline_bridge \
+  --data "$DATA" --out "$OUT" --config ranked_neuronal_ablation/full.json
+```
+
+After completion, activate the existing `ratinabox` environment and run:
+
+```bash
+python ranked_neuronal_ablation/baseline_bridge.py --data "$DATA" --out "$OUT" \
+  --config ranked_neuronal_ablation/full.json --summarize
+```
+
+## MIT normal GPU slot monitor
+
+For an active MIT preemptable ablation array, run the lightweight scheduler monitor with the array job ID. It checks the queue every 60 seconds and promotes eligible pending tasks to `mit_normal_gpu` whenever the user's normal GPU slots are unoccupied and no ready jobs are queued there. It preserves the original job IDs and the report dependencies. The combined array throttle allows up to two normal and six preemptable tasks, subject to the cluster's scheduling limits.
+
+```bash
+nohup bash ranked_neuronal_ablation/watch_mit_slots.sh PREEMPTABLE_ARRAY_JOB_ID \
+  > "$OUT/logs/normal-slot-monitor.log" 2>&1 < /dev/null &
+```
+
+Replace `PREEMPTABLE_ARRAY_JOB_ID` with the numeric array ID. The monitor exits when the array leaves the queue. Resume it after a login-node restart if the array is still incomplete. A lock prevents duplicate monitors for the same array.
 
 ## Compute scale
 
