@@ -1,0 +1,5 @@
+{
+ "primary":"selectivity", "fractions":[0,0.1,0.25,0.5,0.75],
+ "pilot":{"rats":["rat0314"],"seeds":2,"random":3,"matched":3},
+ "full":{"rats":["rat0222","rat0307","rat0313","rat0314","rat0816"],"seeds":2,"random":10,"matched":10}
+}

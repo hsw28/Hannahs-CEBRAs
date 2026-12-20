@@ -1,0 +1,13 @@
+!config.json
+models/
+smoke/
+results/
+logs/
+figures/
+statistics/
+rankings/
+manifests/
+removal_subsets/
+*.so
+*.xlsx
+*.tar.gz
