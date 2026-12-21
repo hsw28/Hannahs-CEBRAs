@@ -39,7 +39,7 @@ def draw(ax,j,context='concat',rat=None):
     ax.set(xlabel='Neurons removed (%)',xticks=[0,10,25,50,75] if context=='concat' else [0,50],ylabel='Balanced accuracy' if j<2 else 'Spearman ρ')
     ax.set_title(titles[j]+(' · '+rat if rat else ''),loc='left')
     if j<2:ax.set_ylim(-.05,1.08)
-for ctx in ['concat','continuous']:
+for ctx in g.context.unique():
     fig,axs=plt.subplots(1,3,figsize=(11,3.9),layout='constrained')
     for j,ax in enumerate(axs):
         draw(ax,j,ctx)

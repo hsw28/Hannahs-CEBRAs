@@ -10,6 +10,8 @@ assert scope in ['local','pilot','full']
 prod='results/'+scope+'/'
 sheets={
 'Population summary':'manifests/population','Ranking summary':'ranking_summary','Ranking reliability':'reliability','Independent contrasts':'validation_contrasts','Reliability group':'reliability_group','Neuron distribution':'distribution','Decoder sensitivity':'repeat_sensitivity','Neuronal rankings':'rankings/neurons','Ranking agreement':'agreement','Place-cell enrichment':'enrichment','Enrichment tests':'enrichment_group','Activity controls':'sensitivity_group','Activity associations':'activity','Fisher summaries':'activity_group','Place contrasts':'place','Place tests':'place_tests','Tie sensitivity':'tie_sensitivity','Matching pilot':'pilot_matching','Matching full':'full_matching','Prior Fig 3':'fig3_reference','Estimated GPU time':'cost','Validation checks':'validation','Trial partitions':'manifests/partitions','Planned pilot fits':'manifests/pilot','Ablation means':prod+'animals','Ablation AUC':prod+'auc','Statistical contrasts':prod+'tests','Targeted place-cell ablation':prod+'targeted','Geometry diagnostics':prod+'geometry','Model provenance':prod+'provenance'}
+if scope=='pilot':
+    sheets.update({'Context by seed':prod+'context_check','Pilot baseline':prod+'baseline_check','Projected time':prod+'cost_projection','Early effects':prod+'early','Pilot effects':prod+'effects'})
 navy='16364B';teal='116C70';slate='324F64'
 def paint(c,bg,fg='FFFFFF',size=10):
     c.fill=PatternFill('solid',fgColor=bg);c.font=Font(name='Calibri',bold=True,size=size,color=fg)
@@ -54,7 +56,9 @@ for i,(title,path) in enumerate(sheets.items(),9):
         paint(ws.cell(4,j,k.replace('_',' ')),teal)
         ws.column_dimensions[col(j)].width=max(15,len(k)+6,min(55,max([len(q[j-1])+2 for q in rows[:200]]+[0])))
     if not ready:
-        ws.column_dimensions['A'].width=66;continue
+        ws.column_dimensions['A'].width=66
+        if scope=='pilot':ws['A2']='Across-rat tests require all five animals. See Pilot effects for rat 4.'
+        continue
     ws.auto_filter.ref='A4:'+col(last)+str(len(rows)+4)
     for ii,row in enumerate(rows,5):
         for jj,raw in enumerate(row,1):
