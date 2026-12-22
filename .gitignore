@@ -11,3 +11,4 @@ raw2_gif*/
 *.gif
 *.log
 outputs*/
+*.md

@@ -11,3 +11,17 @@ removal_subsets/
 *.so
 *.xlsx
 *.tar.gz
+*.pyc
+*.svg
+*.pt
+*.png
+*.npz
+*.json
+*seed*/
+set*/
+rat*/
+raw2_gif*/
+*.gif
+*.log
+outputs*/
+*.md
