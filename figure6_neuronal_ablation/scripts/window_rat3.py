@@ -1,5 +1,6 @@
 """Compare temporal contexts on matched intact rat0313 task frames."""
 import argparse
+import os
 from pathlib import Path
 import random
 import numpy as np
@@ -14,7 +15,7 @@ from scipy.spatial.distance import pdist
 from scipy.stats import spearmanr
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.neighbors import KNeighborsClassifier
-from common import PARAMETERS
+from common import PARAMETERS, load_session, variables, read_mat
 from train import Encoder
 
 
@@ -53,7 +54,7 @@ class WindowEncoder(Encoder):
         return dataset, multi
 
 
-def make_windows(recorded, blocks, trial_ids, phases, width, context):
+def make_windows(recorded, blocks, trial_ids, phases, width, context, padding):
     """Return windows and target positions, using identical eligible targets."""
     left = width // 2
     right = width - left
@@ -69,7 +70,7 @@ def make_windows(recorded, blocks, trial_ids, phases, width, context):
         windows = recorded[trial_ids[:, None, None], indices[None, :, :]].reshape(-1, width, recorded.shape[-1])
         centers = np.tile(phases - starts, len(trial_ids))
     else:
-        starts = 5 + phases - (left if context == 'centered' else 0)
+        starts = padding + phases - (left if context == 'centered' else 0)
         indices = starts[:, None] + np.arange(width)
         assert indices.min() >= 0 and indices.max() < blocks.shape[1]
         windows = blocks[trial_ids[:, None, None], indices[None, :, :]].reshape(-1, width, recorded.shape[-1])
@@ -92,15 +93,17 @@ def distance_vector(z, y):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--offset', type=int, default=5, help='Number of imaging frames, 1–5 with all task targets')
+    parser.add_argument('--offset', type=int, default=5, help='Number of imaging frames, 1–10')
     parser.add_argument('--contexts', nargs='+', choices=['concat','centered','forward','within_trial'],
                         default=['concat','centered','forward','within_trial'])
     parser.add_argument('--device', default='cuda')
+    parser.add_argument('--data', type=Path, default=Path(os.environ.get(
+        'DATA', Path.home() / 'Programming/data_eyeblink')),
+        help='Original data_eyeblink directory containing rat314/cebra_variables')
     args = parser.parse_args()
     width = args.offset
-    if not 1 <= width <= 5:
-        parser.error('Use 1–5 frames: the cached recording has four frames after the task window.')
-    # Cached continuous windows cover five frames before and four after each trial.
+    if not 1 <= width <= 10:
+        parser.error('Choose an offset between 1 and 10.')
     phases = np.arange(10)
     if len(phases) < 5 or len(set(phases//2)) != 5:
         parser.error('Available forward context must retain all five phases.')
@@ -109,7 +112,28 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     lr, temp, steps, distance, mode = PARAMETERS['rat0313']
     rows = []
+    padding = width - 1
     with np.load('results/rat0313.npz') as data:
+        recordings = {}
+        for session in ('An', 'B1'):
+            original, _, frames, _, _ = load_session(args.data, 'rat0313', session)
+            assert np.array_equal(original, data[session]), 'Original and cached task frames differ'
+            raw = read_mat(variables(args.data, 'rat0313'), 'traceAnB1_' + session).T
+            indices = frames[:, :1] + np.arange(-padding, 10 + padding)
+            train_ids, test_ids = data[session+'tr'], data[session+'te']
+            valid = (indices.min(1) >= 0) & (indices.max(1) < len(raw))
+            train_ids = train_ids[valid[train_ids]]
+            test_ids = test_ids[valid[test_ids]]
+            # Keep evaluation neighborhoods disjoint from all training neighborhoods.
+            train_frames = np.unique(indices[train_ids])
+            test_ids = np.array([i for i in test_ids if not np.isin(indices[i], train_frames).any()], dtype=int)
+            if not len(train_ids) or not len(test_ids):
+                raise ValueError(f'{session}: no disjoint complete windows remain')
+            blocks = np.zeros((len(frames), indices.shape[1], raw.shape[1]), dtype=np.float32)
+            blocks[valid] = raw[indices[valid]].astype(np.float32)
+            assert np.array_equal(blocks[valid, padding:padding+10], original[valid])
+            recordings[session] = (original, blocks, train_ids, test_ids)
+            print(session, 'training trials', len(train_ids), 'evaluation trials', len(test_ids), flush=True)
         for context in args.contexts:
             for base_seed in (20001, 20101):
                 embeddings = {}
@@ -127,11 +151,9 @@ def main():
                     kwargs['min_temperature' if mode == 'auto' else 'temperature'] = temp
                     model = WindowEncoder(**kwargs)
                     model.blocks = None
-                    recorded, blocks = data[session], data[session+'ctx']
-                    train_ids, test_ids = data[session+'tr'], data[session+'te']
+                    recorded, blocks, train_ids, test_ids = recordings[session]
                     def windows_for(ids):
-                        assert data[session+'ok'][ids].all()
-                        return make_windows(recorded, blocks, ids, phases, width, context)
+                        return make_windows(recorded, blocks, ids, phases, width, context, padding)
                     train_w, train_c, train_t = windows_for(train_ids)
                     test_w, test_c, test_t = windows_for(test_ids)
                     train_y = (train_t % 10 // 2 + 1).astype('float32')
@@ -144,7 +166,8 @@ def main():
                         train_z = embed(model, train_w, train_c, width//2)
                         decoder = KNeighborsClassifier(n_neighbors=32, metric='cosine').fit(train_z, train_y)
                         cross_w, cross_c, cross_t = make_windows(
-                            data['B1'], data['B1ctx'], data['B1te'], phases, width, context)
+                            recordings['B1'][0], recordings['B1'][1], recordings['B1'][3],
+                            phases, width, context, padding)
                         cross_z = embed(model, cross_w, cross_c, width//2)
                         cross_y = (cross_t % 10 // 2 + 1).astype('float32')
                 a, ay = embeddings['An']
