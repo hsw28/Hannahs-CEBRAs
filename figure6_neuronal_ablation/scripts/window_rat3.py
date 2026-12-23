@@ -1,4 +1,4 @@
-"""Compare temporal contexts on matched intact rat0313 task frames."""
+"""Compare temporal contexts on matched intact task frames."""
 import argparse
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ from scipy.spatial.distance import pdist
 from scipy.stats import spearmanr
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.neighbors import KNeighborsClassifier
-from common import PARAMETERS, load_session, variables, read_mat
+from common import RATS, PARAMETERS, load_session, variables, read_mat
 from train import Encoder
 
 
@@ -93,6 +93,7 @@ def distance_vector(z, y):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--rat', choices=list(RATS), default='rat0313')
     parser.add_argument('--offset', type=int, default=5, help='Number of imaging frames, 1–10')
     parser.add_argument('--contexts', nargs='+', choices=['concat','centered','forward','within_trial'],
                         default=['concat','centered','forward','within_trial'])
@@ -108,17 +109,19 @@ def main():
     if len(phases) < 5 or len(set(phases//2)) != 5:
         parser.error('Available forward context must retain all five phases.')
     name = architecture(width)
-    output = Path(f'results/window{width}_rat3')
+    rat = args.rat
+    label = {'rat0313': 'rat3', 'rat0816': 'rat5'}.get(rat, rat)
+    output = Path(f'results/window{width}_{label}')
     output.mkdir(parents=True, exist_ok=True)
-    lr, temp, steps, distance, mode = PARAMETERS['rat0313']
+    lr, temp, steps, distance, mode = PARAMETERS[rat]
     rows = []
     padding = width - 1
-    with np.load('results/rat0313.npz') as data:
+    with np.load(f'results/{rat}.npz') as data:
         recordings = {}
         for session in ('An', 'B1'):
-            original, _, frames, _, _ = load_session(args.data, 'rat0313', session)
+            original, _, frames, _, _ = load_session(args.data, rat, session)
             assert np.array_equal(original, data[session]), 'Original and cached task frames differ'
-            raw = read_mat(variables(args.data, 'rat0313'), 'traceAnB1_' + session).T
+            raw = read_mat(variables(args.data, rat), 'traceAnB1_' + session).T
             indices = frames[:, :1] + np.arange(-padding, 10 + padding)
             train_ids, test_ids = data[session+'tr'], data[session+'te']
             valid = (indices.min(1) >= 0) & (indices.max(1) < len(raw))
