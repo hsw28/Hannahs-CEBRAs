@@ -12,7 +12,8 @@ if [[ -f "$SLURM_SUBMIT_DIR/figure6_neuronal_ablation/scripts/window_rat3.py" ]]
 else
     cd "$SLURM_SUBMIT_DIR"
 fi
-test -s results/rat0313.npz
+
+test -f scripts/window_rat3.py || { echo "Missing scripts/window_rat3.py"; exit 1; }
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 PYTHON="${PYTHON:-$HOME/.conda/envs/ratinabox/bin/python}"
 srun "$PYTHON" -u scripts/window_rat3.py --offset "${1:-5}"

@@ -116,74 +116,70 @@ def main():
     lr, temp, steps, distance, mode = PARAMETERS[rat]
     rows = []
     padding = width - 1
-    with np.load(f'results/{rat}.npz') as data:
-        recordings = {}
-        for session in ('An', 'B1'):
-            original, _, frames, _, _ = load_session(args.data, rat, session)
-            assert np.array_equal(original, data[session]), 'Original and cached task frames differ'
-            raw = read_mat(variables(args.data, rat), 'traceAnB1_' + session).T
-            indices = frames[:, :1] + np.arange(-padding, 10 + padding)
-            train_ids, test_ids = data[session+'tr'], data[session+'te']
-            valid = (indices.min(1) >= 0) & (indices.max(1) < len(raw))
-            train_ids = train_ids[valid[train_ids]]
-            test_ids = test_ids[valid[test_ids]]
-            # Keep evaluation neighborhoods disjoint from all training neighborhoods.
-            train_frames = np.unique(indices[train_ids])
-            test_ids = np.array([i for i in test_ids if not np.isin(indices[i], train_frames).any()], dtype=int)
-            if not len(train_ids) or not len(test_ids):
-                raise ValueError(f'{session}: no disjoint complete windows remain')
-            blocks = np.zeros((len(frames), indices.shape[1], raw.shape[1]), dtype=np.float32)
-            blocks[valid] = raw[indices[valid]].astype(np.float32)
-            assert np.array_equal(blocks[valid, padding:padding+10], original[valid])
-            recordings[session] = (original, blocks, train_ids, test_ids)
-            print(session, 'training trials', len(train_ids), 'evaluation trials', len(test_ids), flush=True)
-        for context in args.contexts:
-            for base_seed in (20001, 20101):
-                embeddings = {}
-                for session in ('An', 'B1'):
-                    seed = base_seed + int(session == 'B1')
-                    random.seed(seed)
-                    np.random.seed(seed)
-                    torch.manual_seed(seed)
-                    torch.backends.cudnn.deterministic = True
-                    torch.backends.cudnn.benchmark = False
-                    kwargs = dict(model_architecture=name, batch_size=512, learning_rate=lr,
-                                  output_dimension=2, max_iterations=steps, distance=distance,
-                                  conditional='time_delta', device=args.device, num_hidden_units=32,
-                                  time_offsets=1, verbose=False, temperature_mode=mode)
-                    kwargs['min_temperature' if mode == 'auto' else 'temperature'] = temp
-                    model = WindowEncoder(**kwargs)
-                    model.blocks = None
-                    recorded, blocks, train_ids, test_ids = recordings[session]
-                    def windows_for(ids):
-                        return make_windows(recorded, blocks, ids, phases, width, context, padding)
-                    train_w, train_c, train_t = windows_for(train_ids)
-                    test_w, test_c, test_t = windows_for(test_ids)
-                    train_y = (train_t % 10 // 2 + 1).astype('float32')
-                    test_y = (test_t % 10 // 2 + 1).astype('float32')
-                    centers = train_w[np.arange(len(train_w)), train_c]
-                    model.windows = train_w
-                    model.fit(centers, train_y)
-                    embeddings[session] = (embed(model, test_w, test_c, width//2), test_y)
-                    if session == 'An':
-                        train_z = embed(model, train_w, train_c, width//2)
-                        decoder = KNeighborsClassifier(n_neighbors=32, metric='cosine').fit(train_z, train_y)
-                        cross_w, cross_c, cross_t = make_windows(
-                            recordings['B1'][0], recordings['B1'][1], recordings['B1'][3],
-                            phases, width, context, padding)
-                        cross_z = embed(model, cross_w, cross_c, width//2)
-                        cross_y = (cross_t % 10 // 2 + 1).astype('float32')
-                a, ay = embeddings['An']
-                b, by = embeddings['B1']
-                row = dict(offset=width, context=context, seed=base_seed,
-                           within=balanced_accuracy_score(ay, decoder.predict(a)),
-                           transfer=balanced_accuracy_score(cross_y, decoder.predict(cross_z)),
-                           geometry=spearmanr(distance_vector(a, ay), distance_vector(b, by))[0],
-                           targets_per_trial=len(phases))
-                rows.append(row)
-                print(row, flush=True)
-                pd.DataFrame(rows).to_csv(output/'scores.csv', index=False)
-
+    recordings = {}
+    for session in ('An', 'B1'):
+        original, _, frames, train_ids, test_ids = load_session(args.data, rat, session)
+        raw = read_mat(variables(args.data, rat), 'traceAnB1_' + session).T
+        indices = frames[:, :1] + np.arange(-padding, 10 + padding)
+        valid = (indices.min(1) >= 0) & (indices.max(1) < len(raw))
+        train_ids = train_ids[valid[train_ids]]
+        test_ids = test_ids[valid[test_ids]]
+        # Keep evaluation neighborhoods disjoint from all training neighborhoods.
+        train_frames = np.unique(indices[train_ids])
+        test_ids = np.array([i for i in test_ids if not np.isin(indices[i], train_frames).any()], dtype=int)
+        if not len(train_ids) or not len(test_ids):
+            raise ValueError(f'{session}: no disjoint complete windows remain')
+        blocks = np.zeros((len(frames), indices.shape[1], raw.shape[1]), dtype=np.float32)
+        blocks[valid] = raw[indices[valid]].astype(np.float32)
+        assert np.array_equal(blocks[valid, padding:padding+10], original[valid])
+        recordings[session] = (original, blocks, train_ids, test_ids)
+        print(session, 'training trials', len(train_ids), 'evaluation trials', len(test_ids), flush=True)
+    for context in args.contexts:
+        for base_seed in (20001, 20101):
+            embeddings = {}
+            for session in ('An', 'B1'):
+                seed = base_seed + int(session == 'B1')
+                random.seed(seed)
+                np.random.seed(seed)
+                torch.manual_seed(seed)
+                torch.backends.cudnn.deterministic = True
+                torch.backends.cudnn.benchmark = False
+                kwargs = dict(model_architecture=name, batch_size=512, learning_rate=lr,
+                              output_dimension=2, max_iterations=steps, distance=distance,
+                              conditional='time_delta', device=args.device, num_hidden_units=32,
+                              time_offsets=1, verbose=False, temperature_mode=mode)
+                kwargs['min_temperature' if mode == 'auto' else 'temperature'] = temp
+                model = WindowEncoder(**kwargs)
+                model.blocks = None
+                recorded, blocks, train_ids, test_ids = recordings[session]
+                def windows_for(ids):
+                    return make_windows(recorded, blocks, ids, phases, width, context, padding)
+                train_w, train_c, train_t = windows_for(train_ids)
+                test_w, test_c, test_t = windows_for(test_ids)
+                train_y = (train_t % 10 // 2 + 1).astype('float32')
+                test_y = (test_t % 10 // 2 + 1).astype('float32')
+                centers = train_w[np.arange(len(train_w)), train_c]
+                model.windows = train_w
+                model.fit(centers, train_y)
+                embeddings[session] = (embed(model, test_w, test_c, width//2), test_y)
+                if session == 'An':
+                    train_z = embed(model, train_w, train_c, width//2)
+                    decoder = KNeighborsClassifier(n_neighbors=32, metric='cosine').fit(train_z, train_y)
+                    cross_w, cross_c, cross_t = make_windows(
+                        recordings['B1'][0], recordings['B1'][1], recordings['B1'][3],
+                        phases, width, context, padding)
+                    cross_z = embed(model, cross_w, cross_c, width//2)
+                    cross_y = (cross_t % 10 // 2 + 1).astype('float32')
+            a, ay = embeddings['An']
+            b, by = embeddings['B1']
+            row = dict(offset=width, context=context, seed=base_seed,
+                       within=balanced_accuracy_score(ay, decoder.predict(a)),
+                       transfer=balanced_accuracy_score(cross_y, decoder.predict(cross_z)),
+                       geometry=spearmanr(distance_vector(a, ay), distance_vector(b, by))[0],
+                       targets_per_trial=len(phases))
+            rows.append(row)
+            print(row, flush=True)
+            pd.DataFrame(rows).to_csv(output/'scores.csv', index=False)
 
 if __name__ == '__main__':
     main()
