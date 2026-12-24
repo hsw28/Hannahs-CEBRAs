@@ -1,0 +1,201 @@
+"""Resumable hyperparameter grid for rat0816 forward-context A(n)->B(1) decoding."""
+import argparse
+import itertools
+import json
+import os
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from sklearn.metrics import balanced_accuracy_score
+from sklearn.neighbors import KNeighborsClassifier
+
+from common import PARAMETERS, load_session, read_mat, variables
+from window_rat3 import WindowEncoder, make_windows, embed
+
+
+# Centered on rat0816's current values: learning rate .0095, temperature 2.66,
+# and 25,000 iterations. Temperature is passed as min_temperature in auto mode.
+LEARNING_RATES = (0.0025, 0.004, 0.006, 0.0095, 0.0135, 0.019, 0.028)
+MIN_TEMPERATURES = (0.25, 0.5, 1.0, 1.67, 2.66, 4.0, 6.0)
+# Current setting is 25,000; only 20,000 is lower and all remaining options
+# are higher, extending to 100,000 iterations.
+ITERATIONS = (20_000, 30_000, 40_000, 50_000, 75_000, 100_000)
+SEEDS = (20001, 20101)
+WIDTH = 10
+CONTEXT = "forward"
+RAT = "rat0816"
+
+
+def atomic_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, indent=2, sort_keys=True))
+    tmp.replace(path)
+
+
+def load_data(data_root):
+    sessions = {}
+    padding = WIDTH - 1
+    for session in ("An", "B1"):
+        original, _, frames, train_ids, test_ids = load_session(data_root, RAT, session)
+        raw = read_mat(variables(data_root, RAT), "traceAnB1_" + session).T
+        indices = frames[:, :1] + np.arange(-padding, 10 + padding)
+        valid = (indices.min(1) >= 0) & (indices.max(1) < len(raw))
+        train_ids = train_ids[valid[train_ids]]
+        test_ids = test_ids[valid[test_ids]]
+        train_frames = np.unique(indices[train_ids])
+        test_ids = np.array(
+            [i for i in test_ids if not np.isin(indices[i], train_frames).any()], dtype=int
+        )
+        if not len(train_ids) or not len(test_ids):
+            raise ValueError(f"{session}: no disjoint complete forward-context windows remain")
+        blocks = np.zeros((len(frames), indices.shape[1], raw.shape[1]), dtype=np.float32)
+        blocks[valid] = raw[indices[valid]].astype(np.float32)
+        assert np.array_equal(blocks[valid, padding:padding + 10], original[valid])
+        sessions[session] = (original, blocks, train_ids, test_ids)
+        print(f"{session}: {len(train_ids)} training and {len(test_ids)} held-out trials", flush=True)
+    return sessions
+
+
+def checkpoint_path(root, lr, temp, iterations, seed):
+    return root / (
+        f"lr-{lr:.5g}_minT-{temp:.5g}_steps-{iterations}_seed-{seed}.json"
+    )
+
+
+def fit_one(sessions, root, lr, min_temp, iterations, seed):
+    checkpoint = checkpoint_path(root, lr, min_temp, iterations, seed)
+    if checkpoint.exists():
+        saved = json.loads(checkpoint.read_text())
+        if saved.get("status") == "complete":
+            return saved
+
+    started = time.monotonic()
+    train_seed = seed
+    np.random.seed(train_seed)
+    random.seed(train_seed)
+    torch.manual_seed(train_seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+    kwargs = dict(
+        model_architecture="offset10-model",
+        batch_size=512,
+        learning_rate=lr,
+        output_dimension=2,
+        max_iterations=iterations,
+        distance="cosine",
+        conditional="time_delta",
+        device="cuda",
+        num_hidden_units=32,
+        time_offsets=1,
+        verbose=False,
+        temperature_mode="auto",
+        min_temperature=min_temp,
+    )
+    model = WindowEncoder(**kwargs)
+    model.blocks = None
+    recorded, blocks, train_ids, _ = sessions["An"]
+    train_w, train_c, train_t = make_windows(
+        recorded, blocks, train_ids, np.arange(10), WIDTH, CONTEXT, WIDTH - 1
+    )
+    train_y = (train_t % 10 // 2 + 1).astype("float32")
+    train_centers = train_w[np.arange(len(train_w)), train_c]
+    model.windows = train_w
+    model.fit(train_centers, train_y)
+
+    train_z = embed(model, train_w, train_c, WIDTH // 2)
+    decoder = KNeighborsClassifier(n_neighbors=32, metric="cosine").fit(train_z, train_y)
+
+    recorded_b, blocks_b, _, test_ids_b = sessions["B1"]
+    cross_w, cross_c, cross_t = make_windows(
+        recorded_b, blocks_b, test_ids_b, np.arange(10), WIDTH, CONTEXT, WIDTH - 1
+    )
+    cross_y = (cross_t % 10 // 2 + 1).astype("float32")
+    cross_z = embed(model, cross_w, cross_c, WIDTH // 2)
+    result = dict(
+        status="complete",
+        rat=RAT,
+        context=CONTEXT,
+        target="held-out B(1) decoded by A(n) model",
+        learning_rate=lr,
+        min_temperature=min_temp,
+        temperature_mode="auto",
+        iterations=iterations,
+        seed=seed,
+        transfer_balanced_accuracy=float(balanced_accuracy_score(cross_y, decoder.predict(cross_z))),
+        train_trials=len(train_ids),
+        test_b1_trials=len(test_ids_b),
+        seconds=time.monotonic() - started,
+    )
+    atomic_json(checkpoint, result)
+    print(
+        f"done lr={lr:g} minT={min_temp:g} steps={iterations} seed={seed} "
+        f"B1_transfer={result['transfer_balanced_accuracy']:.4f} "
+        f"seconds={result['seconds']:.1f}",
+        flush=True,
+    )
+    return result
+
+
+def write_summary(root):
+    rows = [json.loads(p.read_text()) for p in sorted(root.glob("*.json"))
+            if p.name != "grid.json" and not p.name.endswith(".tmp")]
+    rows = [row for row in rows if row.get("status") == "complete"]
+    if rows:
+        path = root / "scores.csv"
+        tmp = path.with_suffix(".tmp")
+        pd.DataFrame(rows).sort_values(
+            ["learning_rate", "min_temperature", "iterations", "seed"]
+        ).to_csv(tmp, index=False)
+        tmp.replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", type=Path, default=Path(os.environ.get(
+        "DATA", Path.home() / "Programming/data_eyeblink")))
+    parser.add_argument("--out", type=Path, default=Path("results/grid_rat0816_forward_transfer_v2"))
+    parser.add_argument("--chunk-seconds", type=int, default=18_000,
+                        help="Stop between fits after this time so Slurm can requeue safely.")
+    args = parser.parse_args()
+    root = args.out.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    lr0, temp0, steps0, distance, _ = PARAMETERS[RAT]
+    assert distance == "cosine" and abs(lr0 - 0.0095) < 1e-12
+    grid = list(itertools.product(LEARNING_RATES, MIN_TEMPERATURES, ITERATIONS, SEEDS))
+    spec = dict(
+        rat=RAT, context=CONTEXT, target="held-out B(1) transfer from A(n)",
+        distance="cosine", temperature_mode="auto", learning_rates=list(LEARNING_RATES),
+        min_temperatures=list(MIN_TEMPERATURES), iterations=list(ITERATIONS), seeds=list(SEEDS),
+        total_fits=len(grid), baseline=dict(learning_rate=lr0, temperature=temp0,
+                                             iterations=steps0, temperature_mode="constant"),
+    )
+    spec_path = root / "grid.json"
+    if spec_path.exists() and json.loads(spec_path.read_text()) != spec:
+        raise ValueError(f"Grid definition changed; choose a new output directory: {root}")
+    atomic_json(spec_path, spec)
+    sessions = load_data(args.data)
+    started = time.monotonic()
+    completed_this_job = 0
+    for lr, temp, iterations, seed in grid:
+        path = checkpoint_path(root, lr, temp, iterations, seed)
+        if path.exists() and json.loads(path.read_text()).get("status") == "complete":
+            continue
+        if time.monotonic() - started >= args.chunk_seconds and completed_this_job:
+            write_summary(root)
+            print("Checkpointed all completed fits; yielding this Slurm allocation for requeue.", flush=True)
+            return 75
+        fit_one(sessions, root, lr, temp, iterations, seed)
+        completed_this_job += 1
+        write_summary(root)
+    write_summary(root)
+    print(f"Grid complete: {len(grid)} fits; results at {root / 'scores.csv'}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
