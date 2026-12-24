@@ -1,9 +1,11 @@
 """Resumable hyperparameter grid for rat0816 forward-context A(n)->B(1) decoding."""
 import argparse
+import fcntl
 import itertools
 import json
 import os
 import random
+import tempfile
 import time
 from pathlib import Path
 
@@ -32,8 +34,9 @@ RAT = "rat0816"
 
 def atomic_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, indent=2, sort_keys=True))
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as handle:
+        json.dump(value, handle, indent=2, sort_keys=True)
+        tmp = Path(handle.name)
     tmp.replace(path)
 
 
@@ -41,20 +44,34 @@ def load_data(data_root):
     sessions = {}
     padding = WIDTH - 1
     for session in ("An", "B1"):
-        original, _, frames, train_ids, test_ids = load_session(data_root, RAT, session)
+        original, _, frames, _, _ = load_session(data_root, RAT, session)
         raw = read_mat(variables(data_root, RAT), "traceAnB1_" + session).T
         indices = frames[:, :1] + np.arange(-padding, 10 + padding)
-        valid = (indices.min(1) >= 0) & (indices.max(1) < len(raw))
+        # Forward windows use the task frame and the next WIDTH-1 frames.
+        # The unused prefix is clipped only when constructing the blocks.
+        valid = (indices[:, padding:].min(1) >= 0) & (indices.max(1) < len(raw))
+        if session == "An":
+            # Match hold_out(..., .75): chronological first 75% for A training.
+            cut = int(0.75 * len(frames))
+            train_ids = np.arange(cut)
+            test_ids = np.arange(cut, len(frames))
+        else:
+            # The historical A-to-B grid evaluates on all of B.
+            train_ids = np.array([], dtype=int)
+            test_ids = np.arange(len(frames))
         train_ids = train_ids[valid[train_ids]]
         test_ids = test_ids[valid[test_ids]]
-        train_frames = np.unique(indices[train_ids])
-        test_ids = np.array(
-            [i for i in test_ids if not np.isin(indices[i], train_frames).any()], dtype=int
-        )
-        if not len(train_ids) or not len(test_ids):
-            raise ValueError(f"{session}: no disjoint complete forward-context windows remain")
+        if session == "An":
+            # Keep A validation windows disjoint from A training windows.
+            used = np.unique(indices[train_ids, padding:])
+            test_ids = np.array(
+                [i for i in test_ids if not np.isin(indices[i, padding:], used).any()],
+                dtype=int,
+            )
+        if (session == "An" and not len(train_ids)) or (session == "B1" and not len(test_ids)):
+            raise ValueError(f"{session}: no complete forward-context windows remain")
         blocks = np.zeros((len(frames), indices.shape[1], raw.shape[1]), dtype=np.float32)
-        blocks[valid] = raw[indices[valid]].astype(np.float32)
+        blocks[valid] = raw[indices[valid].clip(0, len(raw) - 1)].astype(np.float32)
         assert np.array_equal(blocks[valid, padding:padding + 10], original[valid])
         sessions[session] = (original, blocks, train_ids, test_ids)
         print(f"{session}: {len(train_ids)} training and {len(test_ids)} held-out trials", flush=True)
@@ -121,6 +138,7 @@ def fit_one(sessions, root, lr, min_temp, iterations, seed):
         status="complete",
         rat=RAT,
         context=CONTEXT,
+        split_protocol="first 75% of complete A(n) trials for training; all valid B(1) trials for transfer",
         target="held-out B(1) decoded by A(n) model",
         learning_rate=lr,
         min_temperature=min_temp,
@@ -143,42 +161,54 @@ def fit_one(sessions, root, lr, min_temp, iterations, seed):
 
 
 def write_summary(root):
-    rows = [json.loads(p.read_text()) for p in sorted(root.glob("*.json"))
-            if p.name != "grid.json" and not p.name.endswith(".tmp")]
-    rows = [row for row in rows if row.get("status") == "complete"]
-    if rows:
-        path = root / "scores.csv"
-        tmp = path.with_suffix(".tmp")
-        pd.DataFrame(rows).sort_values(
-            ["learning_rate", "min_temperature", "iterations", "seed"]
-        ).to_csv(tmp, index=False)
-        tmp.replace(path)
+    # Serialize summary generation across the two Slurm tasks.
+    with (root / ".summary.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = [json.loads(p.read_text()) for p in sorted(root.glob("*.json"))
+                if p.name != "grid.json"]
+        rows = [row for row in rows if row.get("status") == "complete"]
+        if rows:
+            path = root / "scores.csv"
+            tmp = path.with_suffix(".tmp")
+            pd.DataFrame(rows).sort_values(
+                ["learning_rate", "min_temperature", "iterations", "seed"]
+            ).to_csv(tmp, index=False)
+            tmp.replace(path)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=Path(os.environ.get(
         "DATA", Path.home() / "Programming/data_eyeblink")))
-    parser.add_argument("--out", type=Path, default=Path("results/grid_rat0816_forward_transfer_v2"))
-    parser.add_argument("--chunk-seconds", type=int, default=18_000,
+    parser.add_argument("--out", type=Path, default=Path("results/grid_rat0816_forward_transfer_75A_allB"))
+    parser.add_argument("--chunk-seconds", type=int, default=21_600,
                         help="Stop between fits after this time so Slurm can requeue safely.")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
     args = parser.parse_args()
+    if args.shards < 1 or not 0 <= args.shard < args.shards:
+        parser.error("--shard must be between 0 and --shards minus one")
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=True)
     lr0, temp0, steps0, distance, _ = PARAMETERS[RAT]
     assert distance == "cosine" and abs(lr0 - 0.0095) < 1e-12
-    grid = list(itertools.product(LEARNING_RATES, MIN_TEMPERATURES, ITERATIONS, SEEDS))
+    full_grid = list(itertools.product(LEARNING_RATES, MIN_TEMPERATURES, ITERATIONS, SEEDS))
+    # Keep both seeds of each setting on the same task.
+    grid = [item for i, item in enumerate(full_grid)
+            if (i // len(SEEDS)) % args.shards == args.shard]
     spec = dict(
         rat=RAT, context=CONTEXT, target="held-out B(1) transfer from A(n)",
+        split_protocol="first 75% of complete A(n) trials for training; all valid B(1) trials for transfer",
         distance="cosine", temperature_mode="auto", learning_rates=list(LEARNING_RATES),
         min_temperatures=list(MIN_TEMPERATURES), iterations=list(ITERATIONS), seeds=list(SEEDS),
-        total_fits=len(grid), baseline=dict(learning_rate=lr0, temperature=temp0,
+        total_fits=len(full_grid), baseline=dict(learning_rate=lr0, temperature=temp0,
                                              iterations=steps0, temperature_mode="constant"),
     )
     spec_path = root / "grid.json"
     if spec_path.exists() and json.loads(spec_path.read_text()) != spec:
         raise ValueError(f"Grid definition changed; choose a new output directory: {root}")
     atomic_json(spec_path, spec)
+    print(f"Shard {args.shard + 1}/{args.shards}: {len(grid)} assigned fits", flush=True)
     sessions = load_data(args.data)
     started = time.monotonic()
     completed_this_job = 0
@@ -194,7 +224,7 @@ def main():
         completed_this_job += 1
         write_summary(root)
     write_summary(root)
-    print(f"Grid complete: {len(grid)} fits; results at {root / 'scores.csv'}", flush=True)
+    print(f"Shard {args.shard + 1}/{args.shards} complete; results at {root / 'scores.csv'}", flush=True)
 
 
 if __name__ == "__main__":
