@@ -182,6 +182,44 @@ def write_summary(root):
             tmp.replace(path)
 
 
+def run_shared(sessions, root, grid, dimensions, chunk_seconds):
+    """Claim individual fits so normal and preemptable workers can cooperate."""
+    locks = root / ".fit_locks"
+    locks.mkdir(exist_ok=True)
+    started = time.monotonic()
+    completed = 0
+    while True:
+        unfinished = False
+        worked = False
+        for lr, temp, iterations, seed in grid:
+            checkpoint = checkpoint_path(root, lr, temp, iterations, seed)
+            if checkpoint.exists() and json.loads(checkpoint.read_text()).get("status") == "complete":
+                continue
+            unfinished = True
+            if completed and time.monotonic() - started >= chunk_seconds:
+                write_summary(root)
+                return 75
+            with (locks / (checkpoint.name + ".lock")).open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                # Another worker may have finished before we acquired the lock.
+                if checkpoint.exists() and json.loads(checkpoint.read_text()).get("status") == "complete":
+                    continue
+                fit_one(sessions, root, lr, temp, iterations, seed, dimensions)
+                completed += 1
+                if completed % 10 == 0:
+                    write_summary(root)
+                worked = True
+        if not unfinished:
+            write_summary(root)
+            print(f"Shared grid complete at {root / 'scores.csv'}", flush=True)
+            return 0
+        if not worked:
+            time.sleep(15)
+
+
 def main():
     global RAT
     parser = argparse.ArgumentParser()
@@ -194,6 +232,8 @@ def main():
                         help="Stop between fits after this time so Slurm can requeue safely.")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
+    parser.add_argument("--shared-queue", action="store_true",
+                        help="Claim fits using shared file locks across GPU workers.")
     args = parser.parse_args()
     if args.shards < 1 or not 0 <= args.shard < args.shards:
         parser.error("--shard must be between 0 and --shards minus one")
@@ -233,6 +273,8 @@ def main():
     atomic_json(spec_path, spec)
     print(f"Shard {args.shard + 1}/{args.shards}: {len(grid)} assigned fits", flush=True)
     sessions = load_data(args.data)
+    if args.shared_queue:
+        return run_shared(sessions, root, full_grid, dimensions, args.chunk_seconds)
     started = time.monotonic()
     completed_this_job = 0
     for lr, temp, iterations, seed in grid:
