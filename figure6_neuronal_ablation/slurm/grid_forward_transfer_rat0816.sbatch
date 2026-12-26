@@ -18,12 +18,20 @@ else
 fi
 
 test -f scripts/grid_forward_transfer_rat0816.py || { echo "Missing grid search script"; exit 1; }
+profile="${1:-standard}"
+case "$profile" in
+    standard|extended|rat0816_3d) rat=rat0816 ;;
+    rat0314|rat0314_3d) rat=rat0314 ;;
+    *) echo "Unknown grid profile: $profile"; exit 1 ;;
+esac
 DATA="${DATA:-$HOME/Programming/data_eyeblink}"
-test -f "$DATA/rat0816/cebra_variables/traceAnB1_An.mat" || {
-    echo "Missing rat0816 A(n) source data under $DATA"; exit 1;
+rat_folder="$rat"
+if [[ "$rat" == rat0314 ]]; then rat_folder=rat314; fi
+test -f "$DATA/$rat_folder/cebra_variables/traceAnB1_An.mat" || {
+    echo "Missing $rat A(n) source data under $DATA"; exit 1;
 }
-test -f "$DATA/rat0816/cebra_variables/traceAnB1_B1.mat" || {
-    echo "Missing rat0816 B(1) source data under $DATA"; exit 1;
+test -f "$DATA/$rat_folder/cebra_variables/traceAnB1_B1.mat" || {
+    echo "Missing $rat B(1) source data under $DATA"; exit 1;
 }
 export DATA OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 PYTHON="${PYTHON:-$HOME/.conda/envs/ratinabox/bin/python}"
@@ -39,7 +47,7 @@ requeue_grid_task() {
 trap requeue_grid_task USR1
 set +e
 srun "$PYTHON" -u scripts/grid_forward_transfer_rat0816.py \
-    --profile "${1:-standard}" --shard "$SLURM_ARRAY_TASK_ID" --shards 2 --chunk-seconds 21600 &
+    --profile "$profile" --shard "$SLURM_ARRAY_TASK_ID" --shards 2 --chunk-seconds 21600 &
 step_pid=$!
 wait "$step_pid"
 rc=$?

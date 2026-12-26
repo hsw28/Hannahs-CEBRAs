@@ -27,6 +27,9 @@ MIN_TEMPERATURES = (0.25, 0.5, 1.0, 1.67, 2.66, 4.0, 6.0)
 # are higher, extending to 100,000 iterations.
 ITERATIONS = (20_000, 30_000, 40_000, 50_000, 75_000, 100_000)
 EXTENDED_ITERATIONS = (110_000, 125_000, 150_000, 200_000, 250_000, 300_000)
+RAT0314_ITERATIONS = (60_000, 75_000, 100_000, 125_000, 150_000, 200_000, 250_000, 300_000)
+THREE_D_RATES = (0.000055, 0.00055, 0.003, 0.0066, 0.009, 0.0055)
+THREE_D_TEMPERATURES = (1e-9, 0.33, 0.66, 1.0, 1.67, 2.66, 4.0)
 SEEDS = (20001, 20101)
 WIDTH = 10
 CONTEXT = "forward"
@@ -85,7 +88,7 @@ def checkpoint_path(root, lr, temp, iterations, seed):
     )
 
 
-def fit_one(sessions, root, lr, min_temp, iterations, seed):
+def fit_one(sessions, root, lr, min_temp, iterations, seed, dimensions=2):
     checkpoint = checkpoint_path(root, lr, min_temp, iterations, seed)
     if checkpoint.exists():
         saved = json.loads(checkpoint.read_text())
@@ -104,7 +107,7 @@ def fit_one(sessions, root, lr, min_temp, iterations, seed):
         model_architecture="offset10-model",
         batch_size=512,
         learning_rate=lr,
-        output_dimension=2,
+        output_dimension=dimensions,
         max_iterations=iterations,
         distance="cosine",
         conditional="time_delta",
@@ -151,6 +154,8 @@ def fit_one(sessions, root, lr, min_temp, iterations, seed):
         test_b1_trials=len(test_ids_b),
         seconds=time.monotonic() - started,
     )
+    if dimensions == 3:
+        result["output_dimension"] = 3
     atomic_json(checkpoint, result)
     print(
         f"done lr={lr:g} minT={min_temp:g} steps={iterations} seed={seed} "
@@ -178,10 +183,12 @@ def write_summary(root):
 
 
 def main():
+    global RAT
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=Path(os.environ.get(
         "DATA", Path.home() / "Programming/data_eyeblink")))
-    parser.add_argument("--profile", choices=("standard", "extended"), default="standard")
+    parser.add_argument("--profile", choices=("standard", "extended", "rat0314",
+                                               "rat0816_3d", "rat0314_3d"), default="standard")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--chunk-seconds", type=int, default=21_600,
                         help="Stop between fits after this time so Slurm can requeue safely.")
@@ -190,25 +197,36 @@ def main():
     args = parser.parse_args()
     if args.shards < 1 or not 0 <= args.shard < args.shards:
         parser.error("--shard must be between 0 and --shards minus one")
-    iterations = ITERATIONS if args.profile == "standard" else EXTENDED_ITERATIONS
-    default_folder = ("grid_rat0816_forward_transfer_75A_allB" if args.profile == "standard"
-                      else "grid_rat0816_forward_transfer_75A_allB_extended")
+    is_3d = args.profile.endswith("_3d")
+    RAT = "rat0314" if args.profile in ("rat0314", "rat0314_3d") else "rat0816"
+    iterations = {"standard": ITERATIONS, "extended": EXTENDED_ITERATIONS,
+                  "rat0314": RAT0314_ITERATIONS, "rat0816_3d": RAT0314_ITERATIONS,
+                  "rat0314_3d": RAT0314_ITERATIONS}[args.profile]
+    rates = THREE_D_RATES if is_3d else LEARNING_RATES
+    temperatures = THREE_D_TEMPERATURES if is_3d else MIN_TEMPERATURES
+    dimensions = 3 if is_3d else 2
+    default_folder = {"standard": "grid_rat0816_forward_transfer_75A_allB",
+                      "extended": "grid_rat0816_forward_transfer_75A_allB_extended",
+                      "rat0314": "grid_rat0314_forward_transfer_75A_allB",
+                      "rat0816_3d": "grid_rat0816_forward_transfer_75A_allB_3d",
+                      "rat0314_3d": "grid_rat0314_forward_transfer_75A_allB_3d"}[args.profile]
     root = (args.out or Path("results") / default_folder).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    lr0, temp0, steps0, distance, _ = PARAMETERS[RAT]
-    assert distance == "cosine" and abs(lr0 - 0.0095) < 1e-12
-    full_grid = list(itertools.product(LEARNING_RATES, MIN_TEMPERATURES, iterations, SEEDS))
+    lr0, temp0, steps0, distance, mode = PARAMETERS[RAT]
+    full_grid = list(itertools.product(rates, temperatures, iterations, SEEDS))
     # Keep both seeds of each setting on the same task.
     grid = [item for i, item in enumerate(full_grid)
             if (i // len(SEEDS)) % args.shards == args.shard]
     spec = dict(
         rat=RAT, context=CONTEXT, target="held-out B(1) transfer from A(n)",
         split_protocol="first 75% of complete A(n) trials for training; all valid B(1) trials for transfer",
-        distance="cosine", temperature_mode="auto", learning_rates=list(LEARNING_RATES),
-        min_temperatures=list(MIN_TEMPERATURES), iterations=list(iterations), seeds=list(SEEDS),
+        distance="cosine", temperature_mode="auto", learning_rates=list(rates),
+        min_temperatures=list(temperatures), iterations=list(iterations), seeds=list(SEEDS),
         total_fits=len(full_grid), baseline=dict(learning_rate=lr0, temperature=temp0,
-                                             iterations=steps0, temperature_mode="constant"),
+                                             iterations=steps0, temperature_mode=mode),
     )
+    if is_3d:
+        spec["output_dimension"] = dimensions
     spec_path = root / "grid.json"
     if spec_path.exists() and json.loads(spec_path.read_text()) != spec:
         raise ValueError(f"Grid definition changed; choose a new output directory: {root}")
@@ -225,7 +243,7 @@ def main():
             write_summary(root)
             print("Checkpointed all completed fits; yielding this Slurm allocation for requeue.", flush=True)
             return 75
-        fit_one(sessions, root, lr, temp, iterations, seed)
+        fit_one(sessions, root, lr, temp, iterations, seed, dimensions)
         completed_this_job += 1
         write_summary(root)
     write_summary(root)
