@@ -39,7 +39,7 @@ requeue_grid_task() {
 trap requeue_grid_task USR1
 set +e
 srun "$PYTHON" -u scripts/grid_forward_transfer_rat0816.py \
-    --shard "$SLURM_ARRAY_TASK_ID" --shards 2 --chunk-seconds 21600 &
+    --profile "${1:-standard}" --shard "$SLURM_ARRAY_TASK_ID" --shards 2 --chunk-seconds 21600 &
 step_pid=$!
 wait "$step_pid"
 rc=$?

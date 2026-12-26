@@ -26,6 +26,7 @@ MIN_TEMPERATURES = (0.25, 0.5, 1.0, 1.67, 2.66, 4.0, 6.0)
 # Current setting is 25,000; only 20,000 is lower and all remaining options
 # are higher, extending to 100,000 iterations.
 ITERATIONS = (20_000, 30_000, 40_000, 50_000, 75_000, 100_000)
+EXTENDED_ITERATIONS = (110_000, 125_000, 150_000, 200_000, 250_000, 300_000)
 SEEDS = (20001, 20101)
 WIDTH = 10
 CONTEXT = "forward"
@@ -180,7 +181,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data", type=Path, default=Path(os.environ.get(
         "DATA", Path.home() / "Programming/data_eyeblink")))
-    parser.add_argument("--out", type=Path, default=Path("results/grid_rat0816_forward_transfer_75A_allB"))
+    parser.add_argument("--profile", choices=("standard", "extended"), default="standard")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--chunk-seconds", type=int, default=21_600,
                         help="Stop between fits after this time so Slurm can requeue safely.")
     parser.add_argument("--shard", type=int, default=0)
@@ -188,11 +190,14 @@ def main():
     args = parser.parse_args()
     if args.shards < 1 or not 0 <= args.shard < args.shards:
         parser.error("--shard must be between 0 and --shards minus one")
-    root = args.out.resolve()
+    iterations = ITERATIONS if args.profile == "standard" else EXTENDED_ITERATIONS
+    default_folder = ("grid_rat0816_forward_transfer_75A_allB" if args.profile == "standard"
+                      else "grid_rat0816_forward_transfer_75A_allB_extended")
+    root = (args.out or Path("results") / default_folder).resolve()
     root.mkdir(parents=True, exist_ok=True)
     lr0, temp0, steps0, distance, _ = PARAMETERS[RAT]
     assert distance == "cosine" and abs(lr0 - 0.0095) < 1e-12
-    full_grid = list(itertools.product(LEARNING_RATES, MIN_TEMPERATURES, ITERATIONS, SEEDS))
+    full_grid = list(itertools.product(LEARNING_RATES, MIN_TEMPERATURES, iterations, SEEDS))
     # Keep both seeds of each setting on the same task.
     grid = [item for i, item in enumerate(full_grid)
             if (i // len(SEEDS)) % args.shards == args.shard]
@@ -200,7 +205,7 @@ def main():
         rat=RAT, context=CONTEXT, target="held-out B(1) transfer from A(n)",
         split_protocol="first 75% of complete A(n) trials for training; all valid B(1) trials for transfer",
         distance="cosine", temperature_mode="auto", learning_rates=list(LEARNING_RATES),
-        min_temperatures=list(MIN_TEMPERATURES), iterations=list(ITERATIONS), seeds=list(SEEDS),
+        min_temperatures=list(MIN_TEMPERATURES), iterations=list(iterations), seeds=list(SEEDS),
         total_fits=len(full_grid), baseline=dict(learning_rate=lr0, temperature=temp0,
                                              iterations=steps0, temperature_mode="constant"),
     )
