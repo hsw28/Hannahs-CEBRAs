@@ -1,4 +1,4 @@
-"""Compare PCA, regularized Fisher LDA and saved 2D CEBRA on matched trials."""
+"""Compare PCA, regularized Fisher LDA and saved CEBRA on matched trials."""
 from __future__ import annotations
 
 import argparse
@@ -25,9 +25,9 @@ from sklearn.decomposition import PCA
 
 
 METHODS = ("PCA", "LDA", "CEBRA")
-DIMENSION = 2
+DIMENSION = 3
 LDA_SHRINKAGE = 0.1
-OUTPUT = DEFAULT_OUTPUT.with_name("figure4f_heldout_pca_lda_cebra")
+OUTPUT = DEFAULT_OUTPUT.with_name("figure4f_heldout_pca_lda_cebra_3d")
 COMPARISON_LABELS = {"A_to_A": "A(n) → A(n)", "A_to_B": "A(n) → B(1)", "B_to_B": "B(1) → B(1)"}
 
 
@@ -124,7 +124,7 @@ def prepare(embeddings, labels):
     test = apply_zscore_transform(test, normalization)
     anchors, classes = compute_task_bin_centroids(train, labels)
     if not np.array_equal(classes, CLASSES) or np.linalg.matrix_rank(anchors - anchors.mean(0)) < DIMENSION:
-        raise ValueError("Training phase centroids cannot constrain a 2D alignment")
+        raise ValueError(f"Training phase centroids cannot constrain a {DIMENSION}D alignment")
     return train, test, anchors
 
 
@@ -247,14 +247,19 @@ def plot_comparison(pairs, summary, output):
 
 
 def main():
+    global DIMENSION
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--neural-root", type=Path, default=DEFAULT_INPUT.parent)
-    parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    parser.add_argument("--dimension", type=int, choices=(2, 3), default=3)
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--shuffles", type=int, default=25)
     parser.add_argument("--seed", type=int, default=20261214)
     parser.add_argument("--logreg-c", type=float, default=0.1, help="C from the historical comparison")
     args = parser.parse_args()
+    DIMENSION = args.dimension
+    if args.output_dir is None:
+        args.output_dir = DEFAULT_OUTPUT.with_name(f"figure4f_heldout_pca_lda_cebra_{DIMENSION}d")
     if args.shuffles < 1 or not np.isfinite(args.logreg_c) or args.logreg_c <= 0:
         parser.error("Use at least one shuffle and a positive finite --logreg-c.")
     output = args.output_dir.resolve()

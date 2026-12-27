@@ -99,8 +99,13 @@ def fit_or_load(train, test, kw, model_path, seed):
     model = CEBRA(**kw).fit(train[0], train[1])
     z_train, z_test = model.transform(train[0]), model.transform(test[0])
     loss = float(model.state_dict_['loss'][-1])
-    model.save(str(model_path))
-    np.savez_compressed(emb_path, z_train=z_train, z_test=z_test, loss=loss)
+    # Publish complete files so a requeued job never loads a partial archive.
+    tmp_model = model_path.with_suffix('.tmp.pt')
+    tmp_emb = emb_path.with_suffix('.tmp.npz')
+    model.save(str(tmp_model))
+    np.savez_compressed(tmp_emb, z_train=z_train, z_test=z_test, loss=loss)
+    tmp_model.replace(model_path)
+    tmp_emb.replace(emb_path)
     return z_train, z_test, loss
 
 

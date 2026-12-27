@@ -78,15 +78,15 @@ def restore_legacy_ids(train, test, meta, session, path):
     return order[:n_train], order[n_train:]
 
 
-def load_session(root, rat, session, n_folds, rng):
+def load_session(root, rat, session, n_folds, rng, dimension=3):
     folder = root / f"rat{rat}" / "CSUS5"
     meta = json.loads((folder / "metadata.json").read_text())
-    if str(meta["rat"]) != rat or meta["divisions"] != 5 or 2 not in meta["dimensions"]:
-        raise ValueError(f"Unexpected CSUS5/2D metadata in {folder}")
+    if str(meta["rat"]) != rat or meta["divisions"] != 5 or dimension not in meta["dimensions"]:
+        raise ValueError(f"Unexpected CSUS5/{dimension}D metadata in {folder}")
     info = meta["sessions"][session]
     runs = []
     for run in range(meta["iterations"]):
-        path = folder / "heldout_embeddings" / f"{session}_dim2_run{run:03d}.npz"
+        path = folder / "heldout_embeddings" / f"{session}_dim{dimension}_run{run:03d}.npz"
         with np.load(path, allow_pickle=False) as data:
             z = np.asarray(data["embedding_test"], dtype=float)
             y = np.asarray(data["labels_test"]).ravel()
@@ -95,10 +95,10 @@ def load_session(root, rat, session, n_folds, rng):
             train = sample_trial_ids(train_ids_saved, len(data["labels_train"]),
                                      info["train_trials"], path, "training")
             test = sample_trial_ids(test_ids_saved, len(y), info["heldout_trials"], path, "held-out")
-            if int(data["run"]) != run or int(data["dimension"]) != 2:
+            if int(data["run"]) != run or int(data["dimension"]) != dimension:
                 raise ValueError(f"Unexpected run or dimension in {path}")
-        if z.shape != (len(test), 2) or len(y) != len(test) or not np.isfinite(z).all():
-            raise ValueError(f"Expected a finite {len(y)} x 2 held-out embedding in {path}, "
+        if z.shape != (len(test), dimension) or len(y) != len(test) or not np.isfinite(z).all():
+            raise ValueError(f"Expected a finite {len(y)} x {dimension} held-out embedding in {path}, "
                              f"got shape {z.shape}")
         if np.intersect1d(train, test).size:
             raise ValueError(f"CEBRA training and held-out trial IDs overlap in {path}")
@@ -237,17 +237,20 @@ def summarize(pairs):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data-root", type=Path, default=DEFAULT_INPUT)
-    p.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    p.add_argument("--dimension", type=int, choices=(2, 3), default=3)
+    p.add_argument("--output-dir", type=Path)
     p.add_argument("--folds", type=int, default=5)
     p.add_argument("--shuffles", type=int, default=25, help="Source-label shuffles per run/fold")
     p.add_argument("--seed", type=int, default=20261214)
     p.add_argument("--decoder", choices=("logreg", "lda", "knn"), default="logreg")
     p.add_argument("--logreg-c", type=float, default=1.0)
     args = p.parse_args()
+    if args.output_dir is None:
+        args.output_dir = DEFAULT_OUTPUT.with_name(f"figure4f_heldout_{args.dimension}d")
     if args.folds < 3 or args.shuffles < 1 or args.logreg_c <= 0:
         p.error("Use at least three folds, one shuffle, and positive --logreg-c.")
     rng = np.random.default_rng(args.seed)
-    sessions = {(r, s): load_session(args.data_root, r, s, args.folds, rng)
+    sessions = {(r, s): load_session(args.data_root, r, s, args.folds, rng, args.dimension)
                 for r, s in product(RATS, SESSIONS)}
     folds = score_sessions(sessions, args.folds, args.shuffles, args.decoder, args.logreg_c, rng)
     pairs = pair_scores(folds)
@@ -256,7 +259,7 @@ def main():
     for name, table in (("fold_scores", folds), ("pair_scores", pairs),
                         ("bar_stats", bars), ("contrasts", contrasts)):
         table.to_csv(args.output_dir / f"{name}.csv", index=False)
-    settings = dict(vars(args), rat_ids=RATS, scheme="CSUS5", dimension=2,
+    settings = dict(vars(args), rat_ids=RATS, scheme="CSUS5", dimension=args.dimension,
                     runs=len(next(iter(sessions.values())).embeddings))
     (args.output_dir / "settings.json").write_text(json.dumps(settings, default=str, indent=2))
     print(bars[bars.metric == "balanced_accuracy"].to_string(index=False))
