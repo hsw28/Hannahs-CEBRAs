@@ -48,7 +48,12 @@ def config(args):
 
 
 def variables(data, rat):
-    return data / ("rat" + RATS[rat]) / "cebra_variables"
+    folder = data / ("rat" + RATS[rat]) / "cebra_variables"
+    if rat == "rat0314" and not folder.is_dir():
+        alternate = data / rat / "cebra_variables"
+        if alternate.is_dir():
+            return alternate
+    return folder
 
 
 def read_mat(folder, name):
