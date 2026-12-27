@@ -4,7 +4,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 source_run=${FIG6_SOURCE:-$HOME/Programming/figure6_task_only}
 dest=${FIG6_3COORD_DIR:-$HOME/Programming/figure6_3coordinates}
-for f in config.json manifests/full.csv removal_subsets/full.csv rankings/neurons.csv; do
+for f in config.json manifests/full.csv removal_subsets/full.csv; do
     [[ -s "$source_run/$f" ]] || { echo "Missing $source_run/$f" >&2; exit 1; }
 done
 for rat in rat0222 rat0307 rat0313 rat0314 rat0816; do
@@ -14,8 +14,12 @@ done
 mkdir -p "$(dirname "$dest")"
 mkdir "$dest"
 cp -R "$repo/figure6_neuronal_ablation/scripts" "$repo/figure6_neuronal_ablation/slurm" "$dest/"
-cp -R "$source_run/manifests" "$source_run/removal_subsets" "$source_run/rankings" "$dest/"
-cp -R "$source_run/statistics" "$dest/"
+cp -R "$source_run/manifests" "$source_run/removal_subsets" "$dest/"
+mkdir -p "$dest/statistics" "$dest/rankings"
+# The task-only bundle contains frozen manifests and inputs. Rankings are
+# optional for fitting and curve reports, but useful for additional panels.
+if [[ -d "$source_run/statistics" ]]; then cp -R "$source_run/statistics/." "$dest/statistics/"; fi
+if [[ -d "$source_run/rankings" ]]; then cp -R "$source_run/rankings/." "$dest/rankings/"; fi
 cp "$source_run/config.json" "$dest/"
 mkdir -p "$dest/results" "$dest/logs" "$dest/models" "$dest/figures"
 for rat in rat0222 rat0307 rat0313 rat0314 rat0816; do

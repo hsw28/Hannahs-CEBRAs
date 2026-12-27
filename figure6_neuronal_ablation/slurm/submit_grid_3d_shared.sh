@@ -5,6 +5,11 @@ batch=figure6_neuronal_ablation/slurm/grid_forward_transfer_shared.sbatch
 preempt_workers="${PREEMPT_WORKERS:-6}"
 [[ "$preempt_workers" =~ ^[0-9]+$ ]] || { echo "Invalid PREEMPT_WORKERS"; exit 1; }
 
+if [[ -n "${GRID_AFTEROK:-}" && ! "$GRID_AFTEROK" =~ ^[0-9]+(:[0-9]+)*$ ]]; then
+    echo "GRID_AFTEROK must contain colon-separated Slurm job IDs without empty entries." >&2
+    exit 1
+fi
+
 submit_profile() {
     local profile="$1" dependency="${2:-}" spare_id="" normal_id
     local -a dependencies=()
