@@ -5,20 +5,49 @@ from pathlib import Path
 
 import numpy as np
 from scipy.stats import t
+from cross_rat_csus5_geometry_heldout import RATS, unit_distances
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--across-dir", type=Path, required=True)
-    parser.add_argument("--within-dir", type=Path, required=True,
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--within-dir", type=Path,
                         help="Figure 3c 3-coordinate output directory")
+    source.add_argument("--models-dir", type=Path,
+                        help="Figure 4 held-out model root containing 3D embeddings")
     args = parser.parse_args()
     with (args.across_dir / "rat_pairs.csv").open() as f:
         rows = [r for r in csv.DictReader(f) if r["comparison"] == "A vs B"]
     with (args.across_dir / "summary.csv").open() as f:
         meta = next(r for r in csv.DictReader(f) if r["comparison"] == "A vs B")
-    with (args.within_dir / "summary.csv").open() as f:
-        within_rows = list(csv.DictReader(f))
+    if args.models_dir:
+        import json
+        within_rows = []
+        for rat in RATS:
+            folder = args.models_dir / ("rat" + rat) / "CSUS5"
+            with (folder / "metadata.json").open() as f:
+                metadata = json.load(f)
+            runs = int(meta["runs"])
+            if metadata["rat"] != rat or metadata["divisions"] != 5 or (
+                    3 not in metadata["dimensions"] or metadata["iterations"] != runs):
+                raise ValueError(f"Incompatible metadata: {folder}")
+            scores = []
+            for run in range(runs):
+                vectors = []
+                for session in ("An", "B1"):
+                    path = folder / "heldout_embeddings" / f"{session}_dim3_run{run:03d}.npz"
+                    with np.load(path, allow_pickle=False) as data:
+                        z = data["embedding_test"]
+                        if z.ndim != 2 or z.shape[1] != 3:
+                            raise ValueError(f"Expected 3D embeddings: {path}")
+                        vectors.append(unit_distances(z, data["labels_test"].ravel()))
+                scores.append(float(vectors[0] @ vectors[1]))
+            within_rows.append(dict(rat=rat, mean=np.mean(scores),
+                                    runs=runs, output_coordinates=3))
+    else:
+        with (args.within_dir / "summary.csv").open() as f:
+            within_rows = list(csv.DictReader(f))
     within = {r["rat"].zfill(4): float(r["mean"]) for r in within_rows}
     rats = sorted(within)
     if len(rats) != 5 or len(within_rows) != 5 or len(rows) != 10:
