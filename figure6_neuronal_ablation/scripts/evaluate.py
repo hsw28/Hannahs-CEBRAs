@@ -16,13 +16,14 @@ def geom(z):
 def correlation(a,b):
     return spearmanr(a,b)[0] if np.ptp(a)>0 and np.ptp(b)>0 else np.nan
 def matched():
+    dimension=int(os.environ.get('CEBRA_OUTPUT_COORDINATES','2'))
     vals=[]
     for rat in RATS:
         base=variables(Path(os.getenv('DATA',Path.home()/'Programming/data_eyeblink')),rat)/'consistency_heldout_CSUS5'
         for i in range(20):
             for folder in ['heldout_embeddings','fit_cache','checkpoints']:
-                paths=[base/folder/f'dim2_run{i:03d}_real_session{s}.npz' for s in (1,2)]
-                if folder=="fit_cache":paths=[base/folder/f"dim2_run{i}_session{s}_real.npz" for s in (1,2)]
+                paths=[base/folder/f'dim{dimension}_run{i:03d}_real_session{s}.npz' for s in (1,2)]
+                if folder=="fit_cache":paths=[base/folder/f"dim{dimension}_run{i}_session{s}_real.npz" for s in (1,2)]
                 if all(p.exists() for p in paths):
                     u,v=[geom(np.load(p)['embedding'])[0] for p in paths]
                     vals.append(dict(rat=rat,run=i,geometry=correlation(u,v),source=folder));break

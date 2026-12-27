@@ -36,7 +36,7 @@ def matrix(d,s,ids,part,context):
 
 def transform(model,x):
     z=model.transform(x.reshape(-1,x.shape[-1]))
-    if x.shape[1]==19:z=z.reshape(len(x),19,2)[:,5:15].reshape(-1,2)
+    if x.shape[1]==19:z=z.reshape(len(x),19,z.shape[-1])[:,5:15].reshape(-1,z.shape[-1])
     return z
 
 def valid(root,key):
@@ -50,7 +50,9 @@ def run(row,args,d):
     rat=row.rat;s=row.session;seed=int(row.seed)+(s=='B1')
     lr,temp,steps,dist,mode=PARAMETERS[rat]
     assert json.loads(row.parameters)==list(PARAMETERS[rat])
-    kw=dict(model_architecture='offset10-model',batch_size=512,learning_rate=lr,output_dimension=2,
+    dimension=int(os.environ.get('CEBRA_OUTPUT_COORDINATES','2'))
+    if dimension not in (2,3):raise ValueError('Expected 2 or 3 output coordinates')
+    kw=dict(model_architecture='offset10-model',batch_size=512,learning_rate=lr,output_dimension=dimension,
         max_iterations=args.smoke or steps,distance=dist,conditional='time_delta',device=args.device,
         num_hidden_units=32,time_offsets=1,verbose=False,temperature_mode=mode)
     kw['min_temperature' if mode=='auto' else 'temperature']=temp

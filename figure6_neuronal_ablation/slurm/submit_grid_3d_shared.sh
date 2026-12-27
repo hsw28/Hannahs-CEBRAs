@@ -28,7 +28,7 @@ submit_profile() {
     printf '%s\n' "${normal_id%%;*}"
 }
 
-normal_0816=$(submit_profile rat0816_3d)
+normal_0816=$(submit_profile rat0816_3d "${GRID_AFTEROK:-}")
 normal_0314=$(submit_profile rat0314_3d "$normal_0816")
 echo "rat0816 normal array: $normal_0816"
 echo "rat0314 normal array: $normal_0314 (starts after rat0816 completes)"

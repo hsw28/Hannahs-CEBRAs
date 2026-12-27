@@ -52,7 +52,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--data-root', type=Path, default=Path('/Users/Hannah/Programming/data_eyeblink/figure4_heldout_models'))
     p.add_argument('--output-dir', type=Path, default=Path('outputs/cross_rat_csus5_geometry'))
-    p.add_argument('--dimension', type=int, choices=(2, 5, 10), default=2)
+    p.add_argument('--dimension', type=int, choices=(2, 3, 5, 10), default=3,
+                   help='Number of CEBRA output coordinates')
     p.add_argument('--null-draws', type=int, default=5000)
     p.add_argument('--seed', type=int, default=20261215)
     args = p.parse_args()
@@ -138,7 +139,7 @@ def main():
                     ax.text(j, i, f'{matrix[i, j]:.2f}', ha='center', va='center', fontsize=9)
     axes[0].set_ylabel('Rat')
     fig.colorbar(image, ax=axes.tolist(), label='Spearman rho', shrink=.8)
-    fig.suptitle(f'CSUS5 held-out geometry · {args.dimension} latents\nReal below diagonal · shuffled above')
+    fig.suptitle(f'CSUS5 held-out geometry · {args.dimension} output coordinates\nReal below diagonal · shuffled above')
     for ext in ('png', 'svg'):
         fig.savefig(args.output_dir / f'heatmap.{ext}', dpi=180)
     plt.close(fig)

@@ -1,4 +1,5 @@
 from plots import *
+import os
 from scipy.stats import rankdata
 from matplotlib.transforms import Bbox
 out=Path('results/full')
@@ -9,7 +10,7 @@ def title(x,y,l,t):
     fig.text(x,y,l,fontsize=15,weight='bold',va='center')
     fig.text(x+.027,y,t,fontsize=11,weight='bold',va='center')
 title(.035,.92,'a','Rank and retrain on complete trials')
-for j,(t,u) in enumerate([('Register','660 CA1 cells\n5 rats, A(n) and B(1)'),('Rank','Phase selectivity\nA(n) training trials'),('Remove','0–75% of cells\nSame IDs in A and B'),('Retrain','2D CEBRA per session\nRetained cells only'),('Evaluate','Held-out decoding\nand centroid geometry')]):
+for j,(t,u) in enumerate([('Register','660 CA1 cells\n5 rats, A(n) and B(1)'),('Rank','Phase selectivity\nA(n) training trials'),('Remove','0–75% of cells\nSame IDs in A and B'),('Retrain',os.environ.get('CEBRA_OUTPUT_COORDINATES','2')+' CEBRA coordinates\nRetained cells only'),('Evaluate','Held-out decoding\nand centroid geometry')]):
     x=.062+j*.188
     fig.text(x,.883,t,color='#17665f',weight='bold',size=11)
     fig.text(x,.843,u,size=9,linespacing=1.4)
