@@ -2,8 +2,13 @@ function result = plot_figure4f_heldout(resultsDir,metric,makeFigure)
 %PLOT_FIGURE4F_HELDOUT Plot saved scores from figure4f_heldout_decoding.py.
 % Defaults to balanced accuracy. Labels are never used to fit a model here.
 if nargin < 1 || isempty(resultsDir)
-    root = fileparts(fileparts(mfilename('fullpath')));
-    resultsDir = fullfile(root,'outputs','figure4f_heldout');
+    resultsDir = '/Users/Hannah/Programming/data_eyeblink/figure4f_heldout_pca_lda_cebra_3d';
+end
+if isfile(fullfile(resultsDir,'cross_animal_pair_scores.csv'))
+    if nargin < 2 || isempty(metric), metric = "accuracy"; end
+    if nargin < 3, makeFigure = true; end
+    result = plot_figure4f_3coordinates(resultsDir,metric,makeFigure);
+    return
 end
 if nargin < 2 || isempty(metric), metric = "balanced_accuracy"; end
 if nargin < 3, makeFigure = true; end
