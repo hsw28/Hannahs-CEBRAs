@@ -88,7 +88,7 @@ def checkpoint_path(root, lr, temp, iterations, seed):
     )
 
 
-def fit_one(sessions, root, lr, min_temp, iterations, seed, dimensions=2):
+def fit_one(sessions, root, lr, min_temp, iterations, seed, dimensions=2, distance="cosine"):
     checkpoint = checkpoint_path(root, lr, min_temp, iterations, seed)
     if checkpoint.exists():
         saved = json.loads(checkpoint.read_text())
@@ -109,7 +109,7 @@ def fit_one(sessions, root, lr, min_temp, iterations, seed, dimensions=2):
         learning_rate=lr,
         output_dimension=dimensions,
         max_iterations=iterations,
-        distance="cosine",
+        distance=distance,
         conditional="time_delta",
         device="cuda",
         num_hidden_units=32,
@@ -147,6 +147,7 @@ def fit_one(sessions, root, lr, min_temp, iterations, seed, dimensions=2):
         learning_rate=lr,
         min_temperature=min_temp,
         temperature_mode="auto",
+        distance=distance,
         iterations=iterations,
         seed=seed,
         transfer_balanced_accuracy=float(balanced_accuracy_score(cross_y, decoder.predict(cross_z))),
@@ -182,7 +183,7 @@ def write_summary(root):
             tmp.replace(path)
 
 
-def run_shared(sessions, root, grid, dimensions, chunk_seconds):
+def run_shared(sessions, root, grid, dimensions, chunk_seconds, distance="cosine"):
     """Claim individual fits so normal and preemptable workers can cooperate."""
     locks = root / ".fit_locks"
     locks.mkdir(exist_ok=True)
@@ -207,7 +208,7 @@ def run_shared(sessions, root, grid, dimensions, chunk_seconds):
                 # Another worker may have finished before we acquired the lock.
                 if checkpoint.exists() and json.loads(checkpoint.read_text()).get("status") == "complete":
                     continue
-                fit_one(sessions, root, lr, temp, iterations, seed, dimensions)
+                fit_one(sessions, root, lr, temp, iterations, seed, dimensions, distance)
                 completed += 1
                 if completed % 10 == 0:
                     write_summary(root)
