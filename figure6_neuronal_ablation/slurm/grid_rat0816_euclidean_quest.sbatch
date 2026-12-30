@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --partition=gengpu
-#SBATCH --account=p32472
+#SBATCH --account=p32072
 #SBATCH --qos=normal
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
@@ -17,7 +17,10 @@ else
 fi
 export DATA="${DATA:-/projects/p32072/data_eyeblink}"
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-OUT="${EUCLIDEAN_OUT:-$DATA/figure6_grid_euclidean_quest/rat0816_3d}"
+stage="${EUCLIDEAN_STAGE:-initial}"
+suffix=""
+if [[ "$stage" == followup ]]; then suffix="_followup"; fi
+OUT="${EUCLIDEAN_OUT:-$DATA/figure6_grid_euclidean_quest/rat0816_3d$suffix}"
 PYTHON="${PYTHON:-$HOME/.conda/envs/ratinabox/bin/python}"
 [[ -x "$PYTHON" ]] || { echo "Missing Python: $PYTHON" >&2; exit 1; }
 requeue_grid() {
@@ -26,7 +29,7 @@ requeue_grid() {
 }
 trap requeue_grid USR1
 set +e
-srun "$PYTHON" -u scripts/grid_rat0816_euclidean.py --out "$OUT" --chunk-seconds 151200 &
+srun "$PYTHON" -u scripts/grid_rat0816_euclidean.py --stage "$stage" --out "$OUT" --chunk-seconds 151200 &
 step=$!
 wait "$step"
 rc=$?

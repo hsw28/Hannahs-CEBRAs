@@ -22,7 +22,7 @@ requeue_grid() {
 }
 trap requeue_grid USR1
 set +e
-srun "$PYTHON" -u scripts/grid_rat0816_euclidean.py --chunk-seconds 21600 &
+srun "$PYTHON" -u scripts/grid_rat0816_euclidean.py --stage "${EUCLIDEAN_STAGE:-initial}" --chunk-seconds 21600 &
 step=$!
 wait "$step"
 rc=$?
