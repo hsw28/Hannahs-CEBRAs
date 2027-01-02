@@ -24,7 +24,9 @@ def network(path):
     net.load_state_dict(ck['state_dict']['model'])
     return net.eval().requires_grad_(False)
 
-def probe(net,blocks,train,saved,key,reps):
+from jump_control import pool, controls, jump_summary
+
+def probe(net,blocks,train,saved,key,reps,donors=None,audit=None):
     n=len(blocks)
     x=blocks[:,5:15].reshape(10*n,-1)
     t=np.arange(len(x))
@@ -83,6 +85,8 @@ def probe(net,blocks,train,saved,key,reps):
                 # Move the 5-frame suffix or 4-frame prefix by at least two frames, without wrapping.
                 ix=np.where(lag<0,ix-rng.integers(2,6,n)[i,None],ix+rng.integers(2,7,n)[i,None])
             score(mode,r,np.where(foreign[:,:,None],x[donor*10+ix.clip(0,9)],w))
+    if donors is not None:
+        controls(w,foreign,donors,reps,score,key,audit)
     for k,l in enumerate(lag):
         altered=w.copy()
         altered[:,k]=genuine[:,k]
@@ -118,7 +122,7 @@ def local(args,rat):
             a,b=recover_trial_order(model,x,tr,te)
             assert not np.intersect1d(ix[a],ix[b]).size
             yield probe(model.model_.eval().requires_grad_(False),blocks[b],tr,te,
-                        dict(rat=rat,run=run,session=s),args.reps)
+                        dict(rat=rat,run=run,session=s),args.reps,pool(raw,read("eyeblink")[0]),args.audit)
 
 def save(out,results):
     out.mkdir(parents=True,exist_ok=True)
@@ -137,7 +141,9 @@ if __name__=='__main__':
     p.add_argument('--data',type=Path,default=Path.home()/'Programming/data_eyeblink')
     p.add_argument('--runs',type=int,default=1)
     p.add_argument('--reps',type=int,default=5)
-    p.add_argument('--out',type=Path,default=Path('outputs/context_probe_5d'))
+    p.add_argument('--out',type=Path,default=Path('outputs/jump_probe_5d'))
     args=p.parse_args()
+    args.audit=[]
     torch.set_num_threads(1)
     save(args.out,(res for rat in ['rat0222','rat0307','rat0313','rat0314','rat0816'] for res in local(args,rat)))
+    jump_summary(args.audit,args.out)

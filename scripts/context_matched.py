@@ -2,6 +2,7 @@
 from context_probe import (Path, sys, os, json, hashlib, np, pd, torch, network, probe,
                            save, distances, spearmanr, KNeighborsClassifier, argparse)
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'figure6_neuronal_ablation/scripts'))
+from jump_control import pool, jump_summary
 from train import run, labels, RATS, PARAMETERS
 from types import SimpleNamespace
 from common import variables, read_mat, load_session
@@ -44,12 +45,16 @@ def main():
     m=pd.read_csv(root/'manifests/full.csv')
     sub=pd.read_csv(root/'removal_subsets/full.csv')
     m=m[m.pair.isin(sub.query("strategy=='baseline' and context=='concat'").pair)]
-    results=[]; comparisons=[]; geometry=[]
+    results=[]; comparisons=[]; geometry=[]; audit=[]
     for ir,rat in enumerate(RATS):
         if args.action=='train' and ir!=args.index//3: continue
         path=root/'results'/(rat+'.npz')
         with np.load(path) as data: d=dict(data)
+        donors={}
         for s in ['An','B1']:
+            if args.action=='probe':
+                folder=variables(args.data,rat)
+                donors[s]=pool(read_mat(folder,'traceAnB1_'+s).T.astype('f'),read_mat(folder,'eyeblink'+s)[0])
             d[s+'forward']=forward_blocks(args.data,rat,d,s)
             assert d[s+'ok'].all() and np.array_equal(d[s+'ctx'][:,5:15],d[s])
             assert not np.intersect1d(d[s+'tr'],d[s+'te']).size
@@ -92,15 +97,16 @@ def main():
                     ds=[]
                     for src,target,part in [('An','An','test'),('B1','B1','test'),('An','B1','cross')]:
                         res=probe(nets[src],d[target+'ctx'][d[target+'te']],fits[src]['train'],
-                                  fits[src][part],dict(**key,session=src+'_'+target),5)
+                                  fits[src][part],dict(**key,session=src+'_'+target),10,donors[target],audit)
                         results.append(res);ds.append(res[2])
                     for cond,r in ds[0]:
                         geometry.append(dict(**key,condition=cond,rep=r,
                             rho=spearmanr(ds[0][cond,r],ds[1][cond,r])[0]))
                 print(rat,seed,context,flush=True)
     if args.action=='probe':
-        save(out/'probe',results)
-        pd.DataFrame(geometry).to_csv(out/'probe/geometry.csv',index=False)
+        save(out/'jump_probe',results)
+        jump_summary(audit,out/"jump_probe")
+        pd.DataFrame(geometry).to_csv(out/'jump_probe/geometry.csv',index=False)
     if args.action=='report':
         tab=pd.DataFrame(comparisons)
         tab.to_csv(out/'matched.csv',index=False)
