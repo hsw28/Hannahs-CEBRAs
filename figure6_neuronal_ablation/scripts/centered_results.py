@@ -13,7 +13,12 @@ groups = defaultdict(dict)
 hashes = {}
 for arg in sys.argv[1:]:
     root = Path(arg)
-    jobs = json.loads((root/'manifest.json').read_text())
+    manifest = root/'manifest_250k.json'
+    if (root/'manifest_targeted.json').exists():
+        manifest = root/'manifest_targeted.json'
+    if (root/'manifest_wide.json').exists():
+        manifest = root/'manifest_wide.json'
+    jobs = json.loads((manifest if manifest.exists() else root/'manifest.json').read_text())
     completed = 0
     for i,job in enumerate(jobs):
         folder = root/f'{i:04d}'

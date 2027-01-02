@@ -19,7 +19,8 @@ from common import RATS
 import grid_forward_transfer_rat0816 as grid
 from window_rat3 import WindowEncoder
 
-STEPS = (25000, 50000, 75000, 100000, 150000)
+OLD_STEPS = (25000, 50000, 75000, 100000, 150000)
+STEPS = (1000, 5000, 10000, 15000, *OLD_STEPS, 200000, 250000)
 SEEDS = (20001, 20101, 20201)
 STOP = False
 
@@ -29,16 +30,17 @@ def stop(*_):
     STOP = True
 
 
-def plan(site):
+def plan(site, rates=(.0055, .00055, .009, .003),
+         fixed=(1.67, .66, 2.66), floors=(1.67, .66, .1)):
     # Rotate seed assignment so each site sees every setting and animal.
     jobs = []
     for i, seed in enumerate(SEEDS):
-        for j, lr in enumerate((.0055, .00055, .009, .003)):
-            for k in range(3):
+        for j, lr in enumerate(rates):
+            for k in range(len(fixed)):
                 for d, distance in enumerate(('cosine', 'euclidean')):
                     for m, mode in enumerate(('constant', 'auto')):
-                        floor = (1.67, .66, .1)[k] if m else None
-                        start = max(1., 2*floor) if m else (1.67, .66, 2.66)[k]
+                        floor = floors[k] if m else None
+                        start = max(1., 2*floor) if m else fixed[k]
                         for r, rat in enumerate(RATS):
                             if (i+j+k+d+m+r) % 2 != int(site == 'quest'):
                                 continue
@@ -46,6 +48,51 @@ def plan(site):
                                              temperature_mode=mode, temperature=start,
                                              min_temperature=floor, learning_rate=lr))
     return jobs
+
+
+# (learning rate, historical task temperature, position LR, position floor).
+# Task temperatures are tested as fixed values even for rat0313, whose
+# historical auto start was below its floor. Also test genuine auto separately.
+ANCHORS = {
+    'rat0222': (.0055, 1.5, .000055, 1e-9),
+    'rat0307': (.0025, 4., .000663, 1.5),
+    'rat0313': (.0035, 1.67, .00055, .95),
+    'rat0314': (.0075, 1.67, .001, 1e-9),
+    'rat0816': (.0095, 2.66, .001, .15),
+}
+
+
+def targeted_plan(site):
+    jobs = []
+    for r, (rat, (lr, temp, pos_lr, pos_floor)) in enumerate(ANCHORS.items()):
+        settings = [
+            (lr, 'constant', temp), (lr, 'auto', temp),
+            (lr, 'constant', .15), (lr, 'auto', .15),
+            (lr, 'constant', .33), (lr, 'auto', .33),
+            (pos_lr, 'auto', pos_floor), (pos_lr, 'constant', .15),
+            (.00055, 'constant', .33), (.00055, 'auto', .33),
+        ]
+        for k, (rate, mode, value) in enumerate(settings):
+            for i, seed in enumerate(SEEDS):
+                for d, distance in enumerate(('cosine', 'euclidean')):
+                    if (i+k+d+r) % 2 != int(site == 'quest'):
+                        continue
+                    auto = mode == 'auto'
+                    jobs.append(dict(rat=rat, seed=seed, distance=distance,
+                                     temperature_mode=mode, learning_rate=rate,
+                                     temperature=max(1., 2*value) if auto else value,
+                                     min_temperature=value if auto else None))
+    return jobs
+
+
+def additional_plan(site):
+    # Previous targeted fits may belong to either cluster. Keep their IDs.
+    def key(job):
+        return tuple(sorted(job.items()))
+    covered = {key(job) for cluster in ('mit', 'quest') for job in targeted_plan(cluster)}
+    extra = plan(site, (.0055, .00055, .009, .003, .0015, .0066),
+                 fixed=(.1, .33, 1.), floors=(1e-9, .33, 1.))
+    return [job for job in extra if key(job) not in covered]
 
 
 @lru_cache(None)
@@ -140,7 +187,12 @@ def fit(job, root, folder, device, deadline, smoke=False):
             import inspect
             opts = {'weights_only':False} if 'weights_only' in inspect.signature(torch.load).parameters else {}
             state = torch.load(path, map_location='cpu', **opts)
-            if state['meta'] != meta:
+            old = state['meta']
+            if old['steps'] == list(OLD_STEPS) and old['parameters']['max_iterations'] == max(OLD_STEPS):
+                # Same optimizer and constant LR. Only extend the loop and scoring schedule.
+                old = dict(old, steps=list(steps),
+                           parameters=dict(old['parameters'], max_iterations=max(steps)))
+            if old != meta:
                 raise ValueError('Checkpoint inputs or software changed: '+str(path))
             for key in ['model','criterion','optimizer']:
                 getattr(solver,key).load_state_dict(state[key])
@@ -214,7 +266,8 @@ def main():
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
     jobs = plan(args.site)
-    out = args.root/('centered_screen_v1_'+args.site)
+    prefix = 'centered_screen_250k_' if os.getenv('CENTERED_FRESH_250K') == '1' else 'centered_screen_v1_'
+    out = args.root/(prefix+args.site)
     print(torch.cuda.get_device_name(),torch.__version__,cebra.__version__,out)
     for rat in RATS:
         inputs(args.root,rat)
@@ -224,15 +277,55 @@ def main():
     print('GPU checks passed',flush=True)
     if args.check:
         return 0
+    # Preserve all original folder IDs and the manifest used by live v1 workers.
     manifest = out/'manifest.json'
     if manifest.exists() and json.loads(manifest.read_text()) != jobs:
         raise ValueError('Grid changed, use a new output directory')
-    grid.atomic_json(manifest,jobs)
+    if not manifest.exists():
+        grid.atomic_json(manifest,jobs)
+    original_count = len(jobs)
+    jobs += plan(args.site, (.0015, .0066))
+    extended = out/'manifest_250k.json'
+    if extended.exists() and json.loads(extended.read_text()) != jobs:
+        raise ValueError('Extended grid changed')
+    grid.atomic_json(extended, jobs)
+    # Interleave new rates with original settings and rotate seeds in each block.
+    def priority(i):
+        count = original_count if i < original_count else len(jobs)-original_count
+        local = i if i < original_count else i-original_count
+        seed, offset = divmod(local, count//len(SEEDS))
+        return offset//10, seed, i
+    order = sorted(range(len(jobs)), key=priority)
+    if os.getenv('CENTERED_FRESH_250K') == '1':
+        # Append to preserve prior checkpoint IDs. Alternate targeted and core
+        # blocks, cycling through every rat before advancing to the next seed.
+        base = len(jobs)
+        jobs += targeted_plan(args.site)
+        expanded = out/'manifest_targeted.json'
+        if expanded.exists() and json.loads(expanded.read_text()) != jobs:
+            raise ValueError('Targeted grid changed')
+        grid.atomic_json(expanded, jobs)
+        targeted = sorted(range(base, len(jobs)), key=lambda i: (i-base) % 30)
+        order = [idx for j in range(0,base,10)
+                 for idx in targeted[j//2:j//2+5] + order[j:j+10]]
+        start_extra = len(jobs)
+        jobs += additional_plan(args.site)
+        wide = out/'manifest_wide.json'
+        if wide.exists() and json.loads(wide.read_text()) != jobs:
+            raise ValueError('Expanded grid changed')
+        grid.atomic_json(wide, jobs)
+        # Interleave new temperatures with the existing queue from the outset.
+        from itertools import zip_longest
+        order = [idx for pair in zip_longest(range(start_extra, len(jobs)), order)
+                 for idx in pair if idx is not None]
+        print(f'Expanded grid: {len(jobs)} fits on {args.site}', flush=True)
+    backfill = False
     while not STOP and time.monotonic()<deadline:
         busy = False
-        for i,job in enumerate(jobs):
+        for i in order:
+            job = jobs[i]
             folder = out/f'{i:04d}'
-            if (folder/'done.json').exists():
+            if not backfill and (folder/'done.json').exists():
                 continue
             folder.mkdir(exist_ok=True)
             with (folder/'lock').open('a') as lock:
@@ -241,8 +334,21 @@ def main():
                 except BlockingIOError:
                     busy = True
                     continue
-                if (folder/'done.json').exists():
-                    continue
+                done = folder/'done.json'
+                if done.exists():
+                    if not backfill:
+                        continue
+                    record = json.loads(done.read_text())
+                    if [s['step'] for s in record['scores']] == list(STEPS):
+                        continue
+                    # No weights remain for completed runs. Keep the old result
+                    # and replace it with a single full trajectory, never spliced scores.
+                    archive = folder/'original_scores.json'
+                    if archive.exists():
+                        raise ValueError('Unexpected second incomplete run: '+str(folder))
+                    done.replace(archive)
+                    for name in ('resume.pt','resume-h100.pt','progress.json'):
+                        (folder/name).unlink(missing_ok=True)
                 # Check under the same lock as training and result publication.
                 other = 'resume.pt' if os.getenv('CENTERED_H100')=='1' else 'resume-h100.pt'
                 if (folder/other).exists():
@@ -251,6 +357,9 @@ def main():
                     return 75
                 break
         else:
+            if not backfill:
+                backfill = True
+                continue
             # Keep a regular worker available for interrupted preemptable fits.
             if busy and os.getenv('SLURM_ARRAY_TASK_ID')=='0' and os.getenv('SLURM_JOB_PARTITION')=='mit_normal_gpu':
                 time.sleep(30)
