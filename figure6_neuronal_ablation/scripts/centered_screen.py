@@ -16,11 +16,13 @@ import torch
 from sklearn.metrics import balanced_accuracy_score, confusion_matrix
 from sklearn.neighbors import KNeighborsClassifier
 from common import RATS
+from centered_pruning import audit_keys, config_key, summary
 import grid_forward_transfer_rat0816 as grid
 from window_rat3 import WindowEncoder
 
 OLD_STEPS = (25000, 50000, 75000, 100000, 150000)
-STEPS = (1000, 5000, 10000, 15000, *OLD_STEPS, 200000, 250000)
+PREVIOUS_STEPS = (1000, 5000, 10000, 15000, *OLD_STEPS, 200000, 250000)
+STEPS = tuple(sorted((*PREVIOUS_STEPS, 2500, 35000)))
 SEEDS = (20001, 20101, 20201)
 STOP = False
 
@@ -148,7 +150,7 @@ def score(net, data, device):
     return result
 
 
-def fit(job, root, folder, device, deadline, smoke=False):
+def fit(job, root, folder, device, deadline, smoke=False, audit=False):
     data, digest = inputs(root, job['rat'])
     w, y, _ = data['train']
     seed = job['seed']
@@ -192,6 +194,8 @@ def fit(job, root, folder, device, deadline, smoke=False):
                 # Same optimizer and constant LR. Only extend the loop and scoring schedule.
                 old = dict(old, steps=list(steps),
                            parameters=dict(old['parameters'], max_iterations=max(steps)))
+            if old['steps'] == list(PREVIOUS_STEPS):
+                old = dict(old, steps=list(steps))
             if old != meta:
                 raise ValueError('Checkpoint inputs or software changed: '+str(path))
             for key in ['model','criterion','optimizer']:
@@ -234,7 +238,13 @@ def fit(job, root, folder, device, deadline, smoke=False):
             continue
         payload = dict(meta=meta, workers=workers, history=history, scores=scores,
                        seconds=elapsed+time.monotonic()-begin, step=n)
-        if n == max(steps):
+        if scores:
+            info = summary(scores, audit)
+            payload.update(info)
+        if n == max(steps) or (scores and not audit and info['policy_reason']):
+            payload['stop_reason'] = 'max_iterations' if n == max(steps) else info['policy_reason']
+            print('Finished', n, payload['stop_reason'], 'best', info['best_step'],
+                  info['best_transfer'], 'audit', audit, flush=True)
             grid.atomic_json(folder/'done.json',payload)
             for p in (path, folder/'progress.json'):
                 if p.exists():
@@ -319,13 +329,14 @@ def main():
         order = [idx for pair in zip_longest(range(start_extra, len(jobs)), order)
                  for idx in pair if idx is not None]
         print(f'Expanded grid: {len(jobs)} fits on {args.site}', flush=True)
-    backfill = False
+    audits = audit_keys(jobs)
+    print('Full-length audit configurations:', len(audits), flush=True)
     while not STOP and time.monotonic()<deadline:
         busy = False
         for i in order:
             job = jobs[i]
             folder = out/f'{i:04d}'
-            if not backfill and (folder/'done.json').exists():
+            if (folder/'done.json').exists():
                 continue
             folder.mkdir(exist_ok=True)
             with (folder/'lock').open('a') as lock:
@@ -334,32 +345,16 @@ def main():
                 except BlockingIOError:
                     busy = True
                     continue
-                done = folder/'done.json'
-                if done.exists():
-                    if not backfill:
-                        continue
-                    record = json.loads(done.read_text())
-                    if [s['step'] for s in record['scores']] == list(STEPS):
-                        continue
-                    # No weights remain for completed runs. Keep the old result
-                    # and replace it with a single full trajectory, never spliced scores.
-                    archive = folder/'original_scores.json'
-                    if archive.exists():
-                        raise ValueError('Unexpected second incomplete run: '+str(folder))
-                    done.replace(archive)
-                    for name in ('resume.pt','resume-h100.pt','progress.json'):
-                        (folder/name).unlink(missing_ok=True)
+                if (folder/'done.json').exists():
+                    continue
                 # Check under the same lock as training and result publication.
                 other = 'resume.pt' if os.getenv('CENTERED_H100')=='1' else 'resume-h100.pt'
                 if (folder/other).exists():
                     continue
-                if not fit(job,args.root,folder,'cuda',deadline):
+                if not fit(job,args.root,folder,'cuda',deadline, audit=config_key(job) in audits):
                     return 75
                 break
         else:
-            if not backfill:
-                backfill = True
-                continue
             # Keep a regular worker available for interrupted preemptable fits.
             if busy and os.getenv('SLURM_ARRAY_TASK_ID')=='0' and os.getenv('SLURM_JOB_PARTITION')=='mit_normal_gpu':
                 time.sleep(30)

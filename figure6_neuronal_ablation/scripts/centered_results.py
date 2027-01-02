@@ -1,5 +1,6 @@
 """Summarize one or both centered_screen_v1 folders without importing CEBRA."""
 import csv
+from centered_pruning import audit_keys, config_key, summary
 import json
 from pathlib import Path
 import statistics
@@ -8,7 +9,7 @@ from collections import defaultdict
 
 if len(sys.argv)<2:
     sys.exit('Pass one or both centered_screen_v1 directories')
-rows, traces = [], []
+rows, traces, stops = [], [], []
 groups = defaultdict(dict)
 hashes = {}
 for arg in sys.argv[1:]:
@@ -19,15 +20,18 @@ for arg in sys.argv[1:]:
     if (root/'manifest_wide.json').exists():
         manifest = root/'manifest_wide.json'
     jobs = json.loads((manifest if manifest.exists() else root/'manifest.json').read_text())
+    audits = audit_keys(jobs)
     completed = 0
     for i,job in enumerate(jobs):
         folder = root/f'{i:04d}'
         try:
             record = json.loads((folder/'done.json').read_text())
             completed += 1
+            status = record.get('stop_reason','legacy_complete')
         except FileNotFoundError:
             try:
                 record = json.loads((folder/'progress.json').read_text())
+                status = 'in_progress'
             except FileNotFoundError:
                 continue
         meta = record['meta']
@@ -35,6 +39,9 @@ for arg in sys.argv[1:]:
         if meta.get('context') != 'centered' or job != meta['job'] or hashes.setdefault(rat,meta['input_sha256']) != meta['input_sha256']:
             sys.exit('Incompatible inputs for '+rat)
         base = dict(job, site=root.name, cebra=meta['cebra'], torch=meta['torch'])
+        if record['scores']:
+            stops.append(dict(base, status=status, last_step=record['step'],
+                              **summary(record['scores'], config_key(job) in audits)))
         for h in record['history']:
             traces.append(dict(base, **h))
         for s in record['scores']:
@@ -55,7 +62,12 @@ for rat in sorted(hashes):
     for key,v in ranked[:5]:
         sd = statistics.stdev(v) if len(v)>1 else float('nan')
         print(*key[1:],f'| {statistics.mean(v):.2f} ± {sd:.2f} ({len(v)}/3)')
-for name,table in [('centered_scores.csv',rows),('centered_history.csv',traces)]:
+checks = [s for s in stops if s['audit'] and s['last_step']==250000 and s['policy_step']]
+if checks:
+    gains = [s['missed_gain_pp'] for s in checks]
+    print('Completed audit fits that would have stopped:',len(gains),
+          'later gain >=1 pp:',sum(x>=1-1e-9 for x in gains),'max gain pp:',round(max(gains),2))
+for name,table in [('centered_stops.csv',stops),('centered_scores.csv',rows),('centered_history.csv',traces)]:
     if table:
         with open(name,'w',newline='') as handle:
             writer=csv.DictWriter(handle,fieldnames=list(table[0]))
