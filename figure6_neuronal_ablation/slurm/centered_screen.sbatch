@@ -22,22 +22,43 @@ if [[ $1 == quest ]]; then
     fi
 fi
 nvidia-smi --query-gpu=name,driver_version --format=csv
-worker=''
-trap 'if [[ -n $worker ]]; then kill -USR1 "$worker" || true; fi' USR1
-"${CENTERED_PYTHON:-$HOME/.conda/envs/ratinabox/bin/python}" -u \
-    figure6_neuronal_ablation/scripts/centered_screen.py "$1" "$root" \
-    --seconds "$(($2*3600-420))" &
-worker=$!
-set +e
-wait "$worker"
-rc=$?
-if (( rc > 128 )) && kill -0 "$worker" 2>/dev/null; then
-    wait "$worker"
-    rc=$?
+count=1
+if [[ ${CENTERED_H100:-0} == 1 ]]; then
+    count=4
 fi
-set -e
-if (( rc == 75 )); then
+echo "Launching $count independent fit workers on one GPU"
+pids=()
+checkpoint_workers() {
+    local pid
+    for pid in "${pids[@]}"; do
+        kill -USR1 "$pid" 2>/dev/null || true
+    done
+}
+trap checkpoint_workers USR1
+for ((i=0; i<count; i++)); do
+    CENTERED_SLOT="$i" "${CENTERED_PYTHON:-$HOME/.conda/envs/ratinabox/bin/python}" -u \
+        figure6_neuronal_ablation/scripts/centered_screen.py "$1" "$root" \
+        --seconds "$(($2*3600-420))" &
+    pids+=("$!")
+done
+failed=0
+resume=0
+for pid in "${pids[@]}"; do
+    rc=0
+    wait "$pid" || rc=$?
+    # A trapped USR1 interrupts bash wait before the child finishes saving.
+    if (( rc > 128 )) && kill -0 "$pid" 2>/dev/null; then
+        rc=0
+        wait "$pid" || rc=$?
+    fi
+    echo "Worker $pid exited $rc"
+    if (( rc == 75 )); then
+        resume=1
+    elif (( rc != 0 )); then
+        failed=$rc
+    fi
+done
+if (( failed )); then exit "$failed"; fi
+if (( resume )); then
     scontrol requeue "${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}"
-else
-    exit "$rc"
 fi

@@ -176,7 +176,7 @@ def fit(job, root, folder, device, deadline, smoke=False, audit=False):
                 torch=str(torch.__version__), steps=list(steps),
                 trials={k:(v[2][::10]//10).tolist() for k,v in data.items()})
     run = dict(gpu=torch.cuda.get_device_name() if cuda else 'cpu',
-               slurm=os.getenv('SLURM_JOB_ID'), cuda=torch.version.cuda,
+               slurm=os.getenv('SLURM_JOB_ID'), slot=os.getenv('CENTERED_SLOT'), cuda=torch.version.cuda,
                jit=os.getenv('PYTORCH_JIT','default'))
     history, scores, workers = [], [], []
     start = 0
