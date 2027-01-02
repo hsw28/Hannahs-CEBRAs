@@ -133,7 +133,8 @@ def fit(job, root, folder, device, deadline, smoke=False):
     start = 0
     elapsed = 0.
     if not smoke:
-        path = folder/'resume.pt'
+        # Legacy live A100 workers look only for resume.pt.
+        path = folder/('resume-h100.pt' if os.getenv('CENTERED_H100')=='1' else 'resume.pt')
         if path.exists():
             # Only read our own locally generated optimizer checkpoints.
             import inspect
@@ -241,6 +242,10 @@ def main():
                     busy = True
                     continue
                 if (folder/'done.json').exists():
+                    continue
+                # Check under the same lock as training and result publication.
+                other = 'resume.pt' if os.getenv('CENTERED_H100')=='1' else 'resume-h100.pt'
+                if (folder/other).exists():
                     continue
                 if not fit(job,args.root,folder,'cuda',deadline):
                     return 75

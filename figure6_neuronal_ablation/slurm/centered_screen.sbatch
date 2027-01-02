@@ -12,7 +12,14 @@ root="$HOME/Programming/data_eyeblink"
 if [[ $1 == quest ]]; then
     root=/projects/p32072/data_eyeblink
     # Older Quest TorchScript NVRTC cannot compile for Hopper.
-    export PYTORCH_JIT=0
+    if [[ ${3:-} == h100 ]]; then
+        hroot="/projects/p32072/$USER/cebra_h100"
+        export CENTERED_H100=1 CENTERED_PYTHON="$hroot/env/bin/python"
+        export PYTHONNOUSERSITE=1 TMPDIR="$hroot/tmp" XDG_CACHE_HOME="$hroot/cache"
+        unset PYTORCH_JIT
+    else
+        export PYTORCH_JIT=0
+    fi
 fi
 nvidia-smi --query-gpu=name,driver_version --format=csv
 worker=''
