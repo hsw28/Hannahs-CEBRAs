@@ -6,10 +6,10 @@ from cebra.integrations.sklearn.dataset import SklearnDataset
 
 class ContinuousDataset(SklearnDataset):
     def __getitem__(self,index):
-        # Only the central ten frames participate in sampling and supervision.
+        # Task frame j uses block[j:j+10]. The target lies at offset 5 or 0.
         phase=index%10
-        offsets=torch.arange(-5,5,device=index.device)
-        return self.raw_blocks[(index//10)[:,None],phase[:,None]+5+offsets].transpose(1,2)
+        offsets=torch.arange(10,device=index.device)
+        return self.raw_blocks[(index//10)[:,None],phase[:,None]+offsets].transpose(1,2)
 
 class Encoder(CEBRA):
     def _prepare_data(self,X,y):
@@ -27,6 +27,8 @@ class Encoder(CEBRA):
 
 def matrix(d,s,ids,part,context):
     idx=d[s+part]
+    if context=='forward':
+        return np.ascontiguousarray(d[s+'forward'][idx][:,:,ids])
     if context=='continuous':
         assert d[s+'ok'][idx].all()
         blocks=d[s+'ctx'][idx][:,:,ids]
@@ -69,9 +71,17 @@ def run(row,args,d):
             random.seed(seed);np.random.seed(seed);torch.manual_seed(seed)
             torch.backends.cudnn.deterministic=True;torch.backends.cudnn.benchmark=False
             if args.device=='cuda':torch.cuda.reset_peak_memory_stats()
-            model=Encoder(**kw);model.blocks=tr if row.context=='continuous' else None
-            x=tr[:,5:15] if model.blocks is not None else tr
+            model=Encoder(**kw);model.blocks=tr if row.context in ('continuous','forward') else None
+            model.target_start=0 if row.context=='forward' else 5
+            if getattr(args,'audit_temp',False):
+                meta['temperature_start']=float(model.temperature)
+                if mode=='auto' and model.temperature!=1.:raise ValueError('Expected original CEBRA start 1.0')
+            x=tr[:,model.target_start:model.target_start+10] if model.blocks is not None else tr
             model.fit(x.reshape(-1,len(ids)),labels(len(x)*10))
+            if getattr(args,'audit_temp',False):
+                meta['temperature_final']=float(model.solver_.criterion.temperature)
+                if not np.isclose(meta['temperature_final'],temp):raise ValueError('Unexpected effective temperature')
+                print(rat,s,row.context,mode,meta['temperature_start'],meta['temperature_final'],flush=True)
             assert (model.offset_.left,model.offset_.right)==(5,5)
             result=dict(train=transform(model,tr),test=transform(model,te),loss=np.array(model.state_dict_['loss']),
                         train_trials=d[s+'tr']+1,test_trials=d[s+'te']+1,ids=ids+1)

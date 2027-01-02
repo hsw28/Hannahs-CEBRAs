@@ -4,6 +4,20 @@ from context_probe import (Path, sys, os, json, hashlib, np, pd, torch, network,
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'figure6_neuronal_ablation/scripts'))
 from train import run, labels, RATS, PARAMETERS
 from types import SimpleNamespace
+from common import variables, read_mat, load_session
+
+def forward_blocks(data,rat,d,s):
+    x,_,frames,tr,te=load_session(data,rat,s)
+    raw=read_mat(variables(data,rat),'traceAnB1_'+s).T
+    ix=frames[:,0,None]+np.arange(19)
+    if ix.max()>=len(raw) or np.intersect1d(ix[tr],ix[te]).size:
+        raise ValueError(f'{rat} {s}: incomplete or overlapping forward context')
+    if not (np.array_equal(x,d[s]) and np.array_equal(tr,d[s+'tr']) and np.array_equal(te,d[s+'te'])):
+        raise ValueError(f'{rat} {s}: source differs from frozen inputs')
+    blocks=raw[ix].astype('f')
+    assert np.isfinite(blocks).all() and np.array_equal(blocks[:,:10],x)
+    return blocks
+
 
 def compare(a,b):
     dec=KNeighborsClassifier(32,metric='cosine').fit(a['train'],labels(len(a['train'])))
@@ -15,10 +29,12 @@ def compare(a,b):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=['probe','train','report'])
+    p.add_argument('--data',type=Path,default=Path.home()/'Programming/data_eyeblink')
     p.add_argument('--root',type=Path,default=Path.home()/'Programming/figure6_3coordinates')
-    p.add_argument('--out',type=Path,default=Path.home()/'Programming/context_matched_3d')
+    p.add_argument('--out',type=Path,default=Path.home()/'Programming/context_forward_matched_3d')
     p.add_argument('--index',type=int,choices=range(15))
     args=p.parse_args()
+    args.data=args.data.resolve()
     root=args.root.resolve()
     out=args.out.resolve()
     out.mkdir(exist_ok=True,parents=True)
@@ -30,15 +46,17 @@ def main():
     m=m[m.pair.isin(sub.query("strategy=='baseline' and context=='concat'").pair)]
     results=[]; comparisons=[]; geometry=[]
     for ir,rat in enumerate(RATS):
+        if args.action=='train' and ir!=args.index//3: continue
         path=root/'results'/(rat+'.npz')
         with np.load(path) as data: d=dict(data)
         for s in ['An','B1']:
+            d[s+'forward']=forward_blocks(args.data,rat,d,s)
             assert d[s+'ok'].all() and np.array_equal(d[s+'ctx'][:,5:15],d[s])
             assert not np.intersect1d(d[s+'tr'],d[s+'te']).size
         for k,seed in enumerate([20001,20101,20201]):
             if args.action=='probe' and k==2: continue
             if args.action=='train' and args.index!=3*ir+k: continue
-            for context in ['concat','continuous']:
+            for context in ['concat','forward']:
                 reuse=context=='concat' and k<2
                 if args.action=='probe' and not reuse: continue
                 fits={}; nets={}
@@ -48,10 +66,17 @@ def main():
                     assert json.loads(row.ids)==list(range(1,d[s].shape[-1]+1))
                     if not reuse:
                         row=row._replace(pair=f'{rat}-{seed}-{context}',seed=seed,context=context)
+                    if context=='forward':
+                        row=pd.Series(row._asdict())
+                        row['forward_hash']=hashlib.sha256(d['Anforward'].tobytes()+d['B1forward'].tobytes()).hexdigest()
                     folder=(root if reuse else out)/'models'/row.pair/s
                     if args.action=='train' and not reuse:
-                        run(pd.Series(row._asdict()),SimpleNamespace(device='cuda',smoke=None),d)
+                        run(row if context=='forward' else pd.Series(row._asdict()),SimpleNamespace(device='cuda',smoke=None,audit_temp=True),d)
                     meta=json.loads((folder/'done.json').read_text())
+                    if context=='forward': assert meta['row']['forward_hash']==row.forward_hash
+                    _,temp,_,_,mode=PARAMETERS[rat]
+                    assert meta['kw']['temperature_mode']==mode
+                    assert meta['kw']['min_temperature' if mode=='auto' else 'temperature']==temp
                     assert meta['kw']['output_dimension']==3 and meta['seed']==seed+(s=='B1')
                     assert meta['row']['context']==context and meta['row']['data_hash']==row.data_hash
                     for file in ['fit.npz','weights.pt']:
@@ -79,8 +104,8 @@ def main():
     if args.action=='report':
         tab=pd.DataFrame(comparisons)
         tab.to_csv(out/'matched.csv',index=False)
-        delta=tab.query("context=='continuous'").set_index(['rat','run']).drop(columns='context')-tab.query("context=='concat'").set_index(['rat','run']).drop(columns='context')
-        delta.groupby(level='rat').mean().to_csv(out/'continuous_minus_concat.csv')
+        delta=tab.query("context=='forward'").set_index(['rat','run']).drop(columns='context')-tab.query("context=='concat'").set_index(['rat','run']).drop(columns='context')
+        delta.groupby(level='rat').mean().to_csv(out/'forward_minus_concat.csv')
         print(tab.groupby('context')[['within_pct','transfer_pct','geometry']].mean())
         print(delta.groupby(level='rat').mean())
 if __name__=='__main__': main()
